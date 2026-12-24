@@ -66,6 +66,7 @@ from app.robot.client import (  # noqa: E402
     configure_logging,
     robot_from_env,
 )
+from app.web import serve_frontend  # noqa: E402
 from app.store import Job, JobStore, Sketch, SketchStore  # noqa: E402
 from app.robot import frame as frame_ops  # noqa: E402
 from app.robot import sheet as sheet_ops  # noqa: E402
@@ -115,7 +116,11 @@ try:
 except BoothError:
     logging.getLogger("robot").exception("robot.json ignorado; sigo con .env")
     _saved_booth = None
-if _saved_booth:
+# ROBOT_SIMULADO=1 gana a la calibración guardada: con él nunca se abre un
+# socket al brazo, aunque robot.json apunte al real.
+if os.environ.get("ROBOT_SIMULADO") == "1":
+    robot = MockRobotClient()
+elif _saved_booth:
     try:
         robot = client_from_booth(_saved_booth)
     except Exception:  # noqa: BLE001 - una calibración rota no tumba la cabina
@@ -1246,3 +1251,6 @@ def job_status(job_id: str) -> dict:
         "eta_seconds": round(job.eta_seconds, 1),
         "error": job.error,
     }
+
+
+serve_frontend(app)
