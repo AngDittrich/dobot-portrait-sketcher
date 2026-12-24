@@ -169,6 +169,15 @@ Con todo eso, el retrato completo (847 órdenes, 110 trazos) se dibujó **entero
 primera vez** sin cortarse; el tiempo sigue por encima de los 150 s y es lo que
 se está afinando.
 
+### La pila de hojas
+
+Cada retrato se lleva una hoja y el papel baja ese grueso. En **Admin →
+Calibración → Pila de hojas** se registran las hojas y el alto de la pila medido
+con vernier; de ahí sale el grueso y cada dibujo baja solo. Las esquinas se
+enseñan sobre la hoja de arriba. Al rellenar con el mismo papel basta escribir
+el total de hojas. La cuenta vive en `data/pila.json`, y con cero hojas la
+cabina no dibuja.
+
 ### El área de trabajo, medida
 
 El alcance no es un rectángulo: de frente al fondo manda primero el codo y

@@ -501,6 +501,8 @@ class MG400Client(RobotClient):
         self.r_far = r_far
         self.far_x = far_x
         self.far_y = far_y
+        # Milímetros que bajó el papel desde que se enseñaron las esquinas.
+        self.paper_drop_mm = 0.0
         # Hoja enseñada con tres esquinas. Sin ella se usa el centro y los
         # signos del `.env` (primer arranque, antes de calibrar).
         self.frame: Frame | None = None
@@ -671,8 +673,14 @@ class MG400Client(RobotClient):
             # Con hoja, z_draw y z_travel solo distinguen lápiz abajo de lápiz
             # arriba; la altura real de cada punto sale de `_map`.
             self.z_draw = frame.tl.z
-            self.z_travel = frame.tl.z + self.lift_mm
+            # Con más hojas que al enseñar, el papel quedó más arriba.
+            self.z_travel = frame.tl.z + self.lift_mm + max(0.0, -self.paper_drop_mm)
             self.r = frame.tl.r
+
+    def set_paper_drop(self, drop_mm: float) -> None:
+        """Baja (o sube, si es negativo) el plano de la hoja sin tocar las esquinas."""
+        self.paper_drop_mm = float(drop_mm)
+        self.set_frame(self.frame, self.lift_mm, self.margin_mm)
 
     async def ensure(self) -> None:
         """Deja un socket abierto para leer el estado, sin reconfigurar el robot.
@@ -1832,6 +1840,7 @@ class MG400Client(RobotClient):
         if self.frame is not None:
             scale, u0, v0 = self._fit
             robot_x, robot_y, plane_z, _rotation = self.frame.to_robot(u0 + scale * x, v0 + scale * y)
+            plane_z -= self.paper_drop_mm
             real_z = plane_z if z == self.z_draw else plane_z + self.lift_mm
             robot_x, robot_y = _nonzero(robot_x), _nonzero(robot_y)
             return robot_x, robot_y, _nonzero(real_z), self.r_for(robot_x, robot_y)

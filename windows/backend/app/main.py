@@ -70,7 +70,9 @@ from app.web import serve_frontend  # noqa: E402
 from app.store import Job, JobStore, Sketch, SketchStore  # noqa: E402
 from app.robot import frame as frame_ops  # noqa: E402
 from app.robot import sheet as sheet_ops  # noqa: E402
+from app.robot import stack as stack_ops  # noqa: E402
 from app.robot.frame import Frame, FrameError  # noqa: E402
+from app.robot.stack import StackError  # noqa: E402
 from app.robot.text import syscom_trajectory  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -136,6 +138,50 @@ def remaining_eta_seconds(estimated_seconds: float, started_at: float, now: floa
     """ETA basada en el reloj real, incluidos los costes no geométricos."""
     elapsed = time.monotonic() if now is None else float(now)
     return max(0.0, float(estimated_seconds) - (elapsed - float(started_at)))
+
+
+def _simulated() -> bool:
+    return robot.name != "mg400" or bool(getattr(robot, "dry_run", False))
+
+
+def _paper_stack() -> stack_ops.Stack | None:
+    try:
+        return stack_ops.load(_simulated())
+    except StackError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+def _follow_stack(frame: Frame | None = None, *, drawing: bool = False) -> float:
+    """Pone el plano del robot a la altura de la pila y devuelve cuánto bajó.
+
+    `frame` son esquinas que llegan del panel: si todavía no se guardan, se
+    acaban de tomar y ya están a la altura de hoy.
+    """
+    stack = _paper_stack()
+    if drawing and stack is not None and stack.left < 1:
+        raise HTTPException(status_code=409, detail="no quedan hojas: pon papel y regístralo en el panel")
+    drop = 0.0 if stack is None else stack.drop_mm
+    if frame is not None and not stack_ops.same_corners(frame, getattr(robot, "frame", None)):
+        drop = 0.0
+    setter = getattr(robot, "set_paper_drop", None)
+    if callable(setter):
+        setter(drop)
+    return drop
+
+
+def _count_sheet(job: Job) -> None:
+    """Descuenta la hoja en cuanto tuvo tinta, aunque el dibujo se haya cortado."""
+    if job.progress <= 0:
+        return
+    try:
+        stack = stack_ops.load(_simulated())
+        if stack is None:
+            return
+        stack = stack_ops.use_sheet(stack)
+        stack_ops.save(stack, _simulated())
+        robot_log.info("%s: quedan %d hojas, el papel bajó %.2f mm", job.id, stack.left, stack.drop_mm)
+    except (StackError, OSError):
+        robot_log.exception("%s: no se pudo descontar la hoja", job.id)
 
 
 async def _mark_cancelled(job: Job) -> None:
@@ -445,6 +491,8 @@ async def create_job(payload: JobRequest) -> dict:
             status_code=409,
             detail="falta calibrar la hoja: enseña las tres esquinas en el panel admin",
         )
+    if not busy.active():
+        _follow_stack(drawing=True)
     sketch = sketches.get(payload.sketch_id) if payload.sketch_id else None
 
     if sketch is None:
@@ -570,6 +618,7 @@ async def create_job(payload: JobRequest) -> dict:
                 )
         finally:
             job.finished_at = time.time()
+            _count_sheet(job)
             busy.leave()
 
     asyncio.create_task(run())
@@ -674,6 +723,58 @@ def _remember_live(snapshot: dict) -> None:
     _last_live.update({key: snapshot[key] for key in kept if key in snapshot})
 
 
+def _stack_status() -> dict:
+    try:
+        stack = stack_ops.load(_simulated())
+    except StackError as exc:
+        return {"stack": None, "stack_error": str(exc)}
+    return {"stack": None if stack is None else stack.summary()}
+
+
+@app.post("/api/admin/stack")
+async def admin_stack(
+    body: dict = Body(...),
+    x_admin_token: str | None = Header(default=None),
+) -> dict:
+    """Registra la pila de hojas, la recarga, corrige la cuenta o mide el grueso."""
+    _require_admin(x_admin_token)
+    if busy.active():
+        raise HTTPException(status_code=409, detail="el robot está dibujando")
+    action = str(body.get("action") or "")
+    try:
+        if action == "off":
+            stack = None
+        elif action == "start":
+            stack = stack_ops.start(body.get("sheets"), body.get("height_mm"))
+        else:
+            stack = _paper_stack()
+            if stack is None:
+                raise StackError("primero registra la pila")
+            if action == "refill":
+                stack = stack_ops.refill(stack, body.get("sheets"))
+            elif action == "adjust":
+                stack = stack_ops.adjust(stack, body.get("delta"))
+            elif action == "measure":
+                frame = getattr(robot, "frame", None)
+                if frame is None:
+                    raise StackError("primero enseña y guarda las tres esquinas")
+                try:
+                    pose = await robot.aligned_pose()  # type: ignore[attr-defined]
+                except Exception as exc:  # noqa: BLE001
+                    raise HTTPException(status_code=502, detail=str(exc)) from exc
+                stack = stack_ops.measure(stack, frame, pose["x"], pose["y"], pose["z"])
+            else:
+                raise StackError("esa acción no existe")
+    except StackError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    try:
+        stack_ops.save(stack, _simulated())
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail="no se pudo guardar la cuenta de hojas") from exc
+    _follow_stack()
+    return {"stack": None if stack is None else stack.summary()}
+
+
 @app.get("/api/admin/status")
 async def admin_status(x_admin_token: str | None = Header(default=None)) -> dict:
     _require_admin(x_admin_token)
@@ -684,6 +785,7 @@ async def admin_status(x_admin_token: str | None = Header(default=None)) -> dict
         "frame": booth_from_client(robot),
         "calibration": _calibration_of(getattr(robot, "frame", None), getattr(robot, "margin_mm", None)),
         "sheets": sheet_ops.catalog(),
+        **_stack_status(),
         "j4_fixed": getattr(robot, "j4_fixed", None),
         "j4_model": getattr(robot, "r_model", None),
     }
@@ -760,6 +862,15 @@ async def admin_status(x_admin_token: str | None = Header(default=None)) -> dict
     return snapshot
 
 
+def _saved_frame() -> Frame | None:
+    """Las esquinas en disco, para comparar cuando el panel sale del simulador."""
+    try:
+        saved = load_booth() or {}
+        return Frame.from_dict(saved["corners"]) if saved.get("corners") else None
+    except (BoothError, FrameError):
+        return None
+
+
 @app.post("/api/admin/settings")
 def admin_settings(
     body: dict = Body(...),
@@ -774,6 +885,18 @@ def admin_settings(
         booth = parse_booth(body)
     except BoothError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    stack = None
+    if booth.backend == "mg400":
+        # Las esquinas nuevas se tomaron sobre la pila de ahora, no la de antes.
+        try:
+            stack = stack_ops.load(booth.dry_run)
+            if stack is not None:
+                before = getattr(robot, "frame", None)
+                if robot.name != "mg400":
+                    before = _saved_frame()
+                stack = stack_ops.retaught(stack, before, booth.frame)
+        except StackError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
     if booth.backend == "mock":
         robot = MockRobotClient()
     elif getattr(robot, "name", "") == "mg400":
@@ -782,6 +905,8 @@ def admin_settings(
         robot = client_from_booth(booth.as_dict())
     try:
         write_booth(booth)
+        if stack is not None:
+            stack_ops.save(stack, booth.dry_run)
     except OSError as exc:
         raise HTTPException(status_code=500, detail="no se pudo guardar la cabina") from exc
     return booth.as_dict()
@@ -1010,6 +1135,7 @@ async def admin_goto(
             if errors:
                 raise HTTPException(status_code=409, detail=errors[0])
             x, y, z, _r = frame.named(str(body.get("corner") or ""))
+            z -= _follow_stack(frame)
         # R lo calcula el cliente para que J4 se quede en -50; la R enseñada no se usa.
         r = robot.r_for(x, y)  # type: ignore[attr-defined]
     except (FrameError, KeyError, TypeError, ValueError) as exc:
@@ -1060,6 +1186,7 @@ async def admin_area(
         lift = float(body.get("lift_mm", saved_lift))
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=409, detail="la altura del lápiz no es un número") from exc
+    _follow_stack(frame)
     robot.set_frame(frame, lift, saved_margin)  # type: ignore[attr-defined]
     try:
         await robot.mark_area(width, height)  # type: ignore[attr-defined]
@@ -1099,6 +1226,7 @@ async def admin_test_draw(
     saved_frame = getattr(robot, "frame", None)
     saved_lift = float(getattr(robot, "lift_mm", frame_ops.DEFAULT_LIFT_MM))
     saved_margin = float(getattr(robot, "margin_mm", frame_ops.DEFAULT_MARGIN_MM))
+    _follow_stack(frame, drawing=True)
     job = Job(id=f"job_{uuid.uuid4().hex[:10]}", sketch_id="prueba-syscom", status="drawing")
     jobs.put(job.id, job)
 
@@ -1129,6 +1257,7 @@ async def admin_test_draw(
         finally:
             job.finished_at = time.time()
             robot.set_frame(saved_frame, saved_lift, saved_margin)  # type: ignore[attr-defined]
+            _count_sheet(job)
             busy.leave()
 
     asyncio.create_task(run())

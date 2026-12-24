@@ -1,2 +1,5 @@
 # Calibración de la hoja guardada desde el panel admin
 data/robot.json
+# Hojas que quedan en la cabina
+data/pila*.json
+data/pila*.tmp
