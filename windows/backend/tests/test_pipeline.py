@@ -138,3 +138,24 @@ def test_el_punto_ya_pasado_no_bloquea_la_espera():
     """Si el brazo ya dejó atrás el punto, esperar su llegada exacta es perder."""
     assert ya_paso(0.4, 3.0, 0.5) is True
     assert ya_paso(0.4, 1.0, 0.5) is False
+
+
+def test_si_mediapipe_no_carga_el_boceto_sigue(tmp_path, monkeypatch) -> None:
+    import numpy as np
+
+    from app.pipeline.landmarks import FaceLandmarks
+
+    modelo = tmp_path / "face_landmarker.task"
+    modelo.write_bytes(b"x")
+    rasgos = FaceLandmarks(modelo)
+    intentos = []
+
+    def falla():
+        intentos.append(1)
+        raise OSError("falta una DLL")
+
+    monkeypatch.setattr(rasgos, "_ensure", falla)
+    foto = np.zeros((8, 8, 3), dtype=np.uint8)
+    assert rasgos.detect(foto) is None
+    assert rasgos.detect(foto) is None
+    assert len(intentos) == 1
