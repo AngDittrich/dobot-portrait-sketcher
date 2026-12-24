@@ -62,7 +62,12 @@ export function CompareSlider({ before, after }: { before: SketchPicture; after:
     >
       <div className="compare-titles" aria-hidden="true">
         <span>Local</span>
-        <span>IA</span>
+        <span>
+          <svg className="compare-ia" viewBox="0 0 148 73" fill="currentColor" fillRule="evenodd">
+            <path d="M0 0H70V12H42V61H70V73H0V61H28V12H0Z" />
+            <path d="M78 73L104 0H122L148 73H133L127.3 56H98.7L93 73ZM113 14L102.5 44.5H123.5Z" />
+          </svg>
+        </span>
       </div>
       <div
         ref={frame}
