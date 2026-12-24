@@ -4,7 +4,17 @@ import type { AdminStatus, SketchResponse } from '../../lib/api'
 
 const ACCEPT = ['image/jpeg', 'image/png', 'image/webp']
 
-type Source = 'photo' | 'ink'
+type Side = 'sin' | 'con'
+
+interface Result {
+  loading: boolean
+  sketch: SketchResponse | null
+  error: string
+}
+
+const EMPTY: Result = { loading: false, sketch: null, error: '' }
+const LOADING: Result = { loading: true, sketch: null, error: '' }
+const TITLES: Record<Side, string> = { sin: 'Sin IA', con: 'Con IA' }
 
 function readFile(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -20,14 +30,27 @@ function secondsOf(sketch: SketchResponse): number | null {
   return Number.isFinite(value) ? value : null
 }
 
-/** Sube una imagen, muestra el dibujo que saldría y solo entonces mueve el brazo. */
+function messageOf(reason: unknown, fallback: string): string {
+  return reason instanceof Error ? reason.message : fallback
+}
+
+/** El motivo del servidor, en palabras de quien opera la cabina. */
+function whyNoAi(reason = ''): string {
+  if (reason.includes('ningún proveedor')) return 'La IA no entró: falta la clave de OpenRouter.'
+  if (reason.includes('HTTP 401')) return 'La IA no entró: OpenRouter no reconoce la clave.'
+  if (reason.includes('HTTP 402')) return 'La IA no entró: la cuenta de OpenRouter no tiene saldo.'
+  if (reason.includes('sin respuesta')) return 'La IA no entró: no contestó a tiempo. Revisa el internet.'
+  return `La IA no entró. ${reason}`.trim()
+}
+
+/** Compara la misma foto sin IA y con IA. Solo mueve el brazo con el dibujo que se elija. */
 export function DrawSection({ status }: { status: AdminStatus | null }) {
   const fileRef = useRef<HTMLInputElement | null>(null)
+  const aiFileRef = useRef<HTMLInputElement | null>(null)
   const [fileName, setFileName] = useState('')
   const [image, setImage] = useState<string | null>(null)
-  const [sketch, setSketch] = useState<SketchResponse | null>(null)
-  const [source, setSource] = useState<Source | null>(null)
-  const [preparing, setPreparing] = useState<Source | null>(null)
+  const [results, setResults] = useState<Record<Side, Result>>({ sin: EMPTY, con: EMPTY })
+  const [drawing, setDrawing] = useState<Side | null>(null)
   const [error, setError] = useState('')
   const [jobId, setJobId] = useState<string | null>(null)
   const [progress, setProgress] = useState(0)
@@ -35,6 +58,7 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
   const [cancelling, setCancelling] = useState(false)
 
   const busy = Boolean(status?.busy) || jobStatus === 'drawing'
+  const preparing = results.sin.loading || results.con.loading
 
   useEffect(() => {
     if (!jobId || jobStatus === 'done' || jobStatus === 'error' || jobStatus === 'cancelled') return
@@ -64,57 +88,87 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
     }
   }, [jobId, jobStatus])
 
-  async function choose(file: File | undefined) {
-    if (!file) return
+  function put(side: Side, result: Result) {
+    setResults((current) => ({ ...current, [side]: result }))
+  }
+
+  function clearJob() {
+    setError('')
+    setDrawing(null)
+    setJobId(null)
+    setJobStatus(null)
+    setProgress(0)
+  }
+
+  async function load(file: File | undefined): Promise<string | null> {
+    if (!file) return null
     if (!ACCEPT.includes(file.type)) {
       setError('Usa un jpg, png o webp.')
-      return
+      return null
     }
-    setError('')
-    setSketch(null)
-    setSource(null)
-    setJobId(null)
-    setJobStatus(null)
-    setProgress(0)
-    setFileName(file.name)
+    clearJob()
     try {
-      setImage(await readFile(file))
+      return await readFile(file)
     } catch (reason) {
-      setImage(null)
-      setError(reason instanceof Error ? reason.message : 'no se pudo leer el archivo')
+      setError(messageOf(reason, 'no se pudo leer el archivo'))
+      return null
     }
   }
 
-  async function prepare(next: Source) {
+  async function choose(file: File | undefined) {
+    const data = await load(file)
+    if (!data) return
+    setFileName(file?.name ?? '')
+    setImage(data)
+    setResults({ sin: EMPTY, con: EMPTY })
+  }
+
+  async function compare() {
     if (!image || preparing) return
-    setPreparing(next)
-    setError('')
-    setSketch(null)
-    setJobId(null)
-    setJobStatus(null)
-    setProgress(0)
+    clearJob()
+    setResults({ sin: LOADING, con: LOADING })
+    const run = async (side: Side) => {
+      try {
+        const sketch = await postSketch(image, [], 'retrato', 'photo', false, side === 'con')
+        const ai = sketch.stats.ai
+        // Si la IA falla, el servidor devuelve el dibujo de respaldo. Aquí no
+        // se enseña como si fuera de la IA: se dice por qué no entró.
+        if (side === 'con' && (!ai || ai.provider === 'xdog')) {
+          put(side, { ...EMPTY, error: whyNoAi(ai?.fallback_reason) })
+          return
+        }
+        put(side, { ...EMPTY, sketch })
+      } catch (reason) {
+        put(side, { ...EMPTY, error: messageOf(reason, 'no se pudo preparar el dibujo') })
+      }
+    }
+    await Promise.all([run('sin'), run('con')])
+  }
+
+  /** Un dibujo de líneas que ya hizo otra IA (Gemini, ChatGPT) entra directo a trazos. */
+  async function loadAiDrawing(file: File | undefined) {
+    const data = await load(file)
+    if (!data) return
+    put('con', LOADING)
     try {
-      const result = await postSketch(image, [], 'caricatura', next, false)
-      setSketch(result)
-      setSource(next)
+      put('con', { ...EMPTY, sketch: await postSketch(data, [], 'retrato', 'ink', false) })
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'no se pudo preparar el dibujo')
-    } finally {
-      setPreparing(null)
+      put('con', { ...EMPTY, error: messageOf(reason, 'no se pudo preparar el dibujo') })
     }
   }
 
-  async function draw() {
+  async function draw(side: Side) {
+    const sketch = results[side].sketch
     if (!sketch || busy) return
-    setError('')
+    clearJob()
     setCancelling(false)
     try {
       const job = await postJob(sketch.id)
+      setDrawing(side)
       setJobId(job.job_id)
       setJobStatus('drawing')
-      setProgress(0)
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'el robot no arrancó')
+      setError(messageOf(reason, 'el robot no arrancó'))
     }
   }
 
@@ -135,13 +189,43 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
     }
   }
 
-  const estimate = sketch ? secondsOf(sketch) : null
   const percent = Math.round(Math.min(1, Math.max(0, progress)) * 100)
+
+  function panel(side: Side) {
+    const { loading, sketch, error: problem } = results[side]
+    const estimate = sketch ? secondsOf(sketch) : null
+    return (
+      <section className="admin-card admin-draw-sheet">
+        <h3>{TITLES[side]}</h3>
+        {sketch ? (
+          <>
+            <img src={sketch.image} alt={`Dibujo ${TITLES[side].toLowerCase()}`} />
+            <p className="admin-card-note">
+              {`${sketch.strokes.length} trazos`}
+              {estimate !== null ? ` · ${Math.round(estimate)} s` : ''}
+            </p>
+            <button type="button" className="admin-press" disabled={busy} onClick={() => void draw(side)}>
+              {jobStatus === 'drawing' && drawing === side ? `Dibujando ${percent}%` : 'Dibujar este'}
+            </button>
+          </>
+        ) : (
+          <p className="admin-empty">
+            {loading ? 'Preparando…' : problem || 'Aquí aparece el dibujo.'}
+          </p>
+        )}
+        {side === 'con' && !loading && !sketch && problem && (
+          <button type="button" className="admin-press" disabled={busy} onClick={() => aiFileRef.current?.click()}>
+            Subir dibujo hecho con IA
+          </button>
+        )}
+      </section>
+    )
+  }
 
   return (
     <div className="admin-section admin-draw">
       <section className="admin-card">
-        <h3>Imagen</h3>
+        <h3>Foto</h3>
         <input
           ref={fileRef}
           className="admin-draw-file"
@@ -152,75 +236,55 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
             event.target.value = ''
           }}
         />
+        <input
+          ref={aiFileRef}
+          className="admin-draw-file"
+          type="file"
+          accept={ACCEPT.join(',')}
+          onChange={(event) => {
+            void loadAiDrawing(event.target.files?.[0])
+            event.target.value = ''
+          }}
+        />
         <div className="admin-draw-actions">
-          <button type="button" className="admin-press" onClick={() => fileRef.current?.click()}>
-            Elegir imagen
+          <button
+            type="button"
+            className="admin-press"
+            disabled={preparing || busy}
+            onClick={() => fileRef.current?.click()}
+          >
+            Elegir foto
           </button>
           <button
             type="button"
             className="admin-press"
-            disabled={!image || preparing !== null}
-            onClick={() => void prepare('photo')}
+            disabled={!image || preparing || busy}
+            onClick={() => void compare()}
           >
-            {preparing === 'photo' ? 'Preparando…' : 'Retrato con IA'}
+            {preparing ? 'Preparando…' : 'Comparar'}
           </button>
-          <button
-            type="button"
-            className="admin-press"
-            disabled={!image || preparing !== null}
-            onClick={() => void prepare('ink')}
-          >
-            {preparing === 'ink' ? 'Preparando…' : 'Calcar líneas'}
-          </button>
-        </div>
-        <p className="admin-card-note">
-          {fileName
-            ? fileName
-            : 'Retrato con IA hace lo mismo que un visitante, rótulo incluido. Calcar líneas dibuja lo oscuro, sin modelo y sin SYSCOM ROBOTICS.'}
-        </p>
-        {sketch && (
-          <>
-            <p className="admin-card-note">
-              {source === 'ink' ? 'Calco' : 'Retrato'}
-              {estimate !== null ? ` · estimado ${Math.round(estimate)} s` : ''}
-              {` · ${sketch.strokes.length} trazos`}
-            </p>
-            <div className="admin-draw-actions">
-              <button type="button" className="admin-press" disabled={busy} onClick={() => void draw()}>
-                {jobStatus === 'drawing' ? `Dibujando ${percent}%` : 'Dibujar en el papel'}
-              </button>
-            </div>
-            {jobStatus === 'drawing' && (
-              <span className="admin-progress" aria-hidden="true">
-                <i style={{ width: `${percent}%` }} />
-              </span>
-            )}
-            {jobStatus === 'done' && <p className="admin-card-note">Terminado en el papel.</p>}
-          </>
-        )}
-        {busy && (
-          <div className="admin-draw-actions">
+          {busy && (
             <button type="button" className="admin-press" disabled={cancelling} onClick={() => void cancel()}>
               {cancelling ? 'Levantando el lápiz…' : 'Cancelar'}
             </button>
-          </div>
+          )}
+        </div>
+        {fileName && <p className="admin-card-note">{fileName}</p>}
+        {jobStatus === 'drawing' && (
+          <span className="admin-progress" aria-hidden="true">
+            <i style={{ width: `${percent}%` }} />
+          </span>
         )}
+        {jobStatus === 'done' && <p className="admin-card-note">Terminado en el papel.</p>}
         {jobStatus === 'cancelled' && !busy && (
           <p className="admin-card-note">Cancelado. El lápiz quedó arriba.</p>
         )}
         {error && <p className="admin-empty">{error}</p>}
+        {image && <img className="admin-draw-photo" src={image} alt="Foto elegida" />}
       </section>
 
-      <section className="admin-card admin-draw-sheet">
-        <h3>Vista previa</h3>
-        {sketch ? (
-          <img src={sketch.image} alt="Lo que va a dibujar el robot" />
-        ) : image ? (
-          <img src={image} alt="Imagen elegida, todavía sin convertir" />
-        ) : (
-          <p className="admin-empty">Aquí aparece el dibujo antes de mover el brazo.</p>
-        )}
-      </section>
+      {panel('sin')}
+      {panel('con')}
     </div>
   )
 }

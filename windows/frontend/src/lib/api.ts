@@ -19,7 +19,14 @@ export interface SketchResponse {
   /** Trazos en píxeles del recorte. */
   strokes: { points: [number, number][] }[]
   /** Métricas: nº de trazos, longitud en mm, tiempo estimado... */
-  stats: Record<string, number | string | boolean>
+  stats: Record<string, number | string | boolean> & { ai?: SketchAi }
+}
+
+/** Quién puso las líneas. `provider: 'xdog'` es el método sin IA, por gusto o porque la IA falló. */
+export interface SketchAi {
+  provider: string
+  model?: string
+  fallback_reason?: string
 }
 
 export interface JobResponse {
@@ -60,6 +67,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
  * `source: 'ink'` calca lo oscuro, sin modelo y sin el rótulo.
  * `remember: false` no pisa el boceto que la cabina está por mandar.
+ * `useAi: false` usa el método sin IA aunque haya clave.
  */
 export async function postSketch(
   image: string,
@@ -67,10 +75,11 @@ export async function postSketch(
   style = 'caricatura',
   source: 'photo' | 'ink' = 'photo',
   remember = true,
+  useAi = true,
 ): Promise<SketchResponse> {
   const data = await request<SketchResponse>('/api/sketch', {
     method: 'POST',
-    body: JSON.stringify({ image, traits, style, source }),
+    body: JSON.stringify({ image, traits, style, source, params: { use_ai: useAi } }),
   })
   if (remember) lastSketchId = data.id
   return data

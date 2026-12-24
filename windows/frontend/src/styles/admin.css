@@ -1107,9 +1107,17 @@
 /* ---------- Sección Dibujar ---------- */
 .admin-draw {
   display: grid;
-  grid-template-columns: minmax(280px, 420px) minmax(0, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 1rem;
   align-items: start;
+}
+
+.admin-draw-photo {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: 0.8rem;
+  border-radius: 12px;
 }
 
 .admin-draw-file {
@@ -1138,8 +1146,19 @@
   background: #fff;
 }
 
+.admin-draw-sheet .admin-card-note,
 .admin-draw-sheet .admin-empty {
   color: rgba(30, 41, 59, 0.55);
+}
+
+.admin-draw-sheet .admin-press {
+  margin-top: 0.8rem;
+  border-color: rgba(30, 41, 59, 0.25);
+  color: rgba(30, 41, 59, 0.88);
+}
+
+.admin-draw-sheet .admin-press:hover:not(:disabled) {
+  background: rgba(30, 41, 59, 0.08);
 }
 
 .admin-draw .admin-progress {
