@@ -127,6 +127,7 @@ Por defecto la API va al mismo origen. Para apuntar al PC del robot:
 | `ROBOT_SPEED_FACTOR` | Porcentaje de velocidad del controlador. |
 | `ROBOT_CP_DRAW` | Suavizado de esquinas. `100`; con `0` el brazo frena en cada punto. |
 | `ROBOT_ARCS` | `1` manda las curvas como `Arc` (menos órdenes); `0`, como rectas cortas. |
+| `ROBOT_FEEDBACK_POSE` | `1` sigue la punta con el puerto 30004, sin un `GetPose()` por orden; `0`, como antes. |
 | `ROBOT_ACC_MM_S2` | Aceleración. Techo del firmware: `100` (más da `-40005`). |
 | `ROBOT_STEP_MM` | Distancia para descartar puntos casi repetidos (0.3 mm); la trayectoria ya viene simplificada. |
 | `ROBOT_JOIN_MM` | El cliente no une trazos (0). Las uniones las decide el planificador, solo sobre tinta. |

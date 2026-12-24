@@ -57,6 +57,12 @@ ARRIVAL_POLL_S = 0.03
 ARRIVAL_EXTRA_S = 6.0
 # Dos lecturas que no se mueven más que esto: el brazo está quieto.
 _STILL_MM = 0.1
+# El 30004 manda la pose cada 8 ms sin preguntar. Más vieja que esto no sirve
+# para seguir la punta y se vuelve a `GetPose()`.
+FEEDBACK_POSE_MAX_AGE_S = 0.1
+# Dos lecturas del 30004 pueden caer tan juntas que un brazo que apenas arranca
+# parezca quieto. Se comparan separadas lo que tardaba un `GetPose()`.
+_STILL_WINDOW_S = 0.09
 # Una espera más larga que esto cuenta como pausa en el registro del trabajo.
 LONG_WAIT_S = 0.5
 # Velocidad global del controlador. SpeedFactor y el SpeedL de cada MovL son
@@ -425,6 +431,7 @@ class MG400Client(RobotClient):
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         global_speed: int = GLOBAL_SPEED_PERCENT,
         j4_fixed: float = J4_FIXED,
+        feedback_pose: bool = True,
     ) -> None:
         self._link = link
         self.global_speed = min(100, max(1, int(global_speed)))
@@ -517,6 +524,7 @@ class MG400Client(RobotClient):
         # vive mientras hay socket real; en seco o con enlace de mentira no
         # hay nada que escuchar.
         self._feedback: feedback_ops.FeedbackReader | None = None
+        self.feedback_pose = bool(feedback_pose)
         # El MG400 acepta un solo cliente. Dos consultas a la vez no pueden abrir dos sockets.
         self._io = asyncio.Lock()
         # El dashboard del MG400 atiende una orden a la vez y contesta por el
@@ -541,6 +549,7 @@ class MG400Client(RobotClient):
             "queue_s": 0.0,
             "skipped_orders": 0,
             "pose_reads": 0,
+            "pose_streamed": 0,
             "pose_s": 0.0,
             "pose_max_s": 0.0,
             "long_waits": 0,
@@ -555,7 +564,24 @@ class MG400Client(RobotClient):
     def _acc(self) -> float:
         return self.acc_mm_s2 * self.global_speed / MEASURED_GLOBAL_PERCENT
 
+    def _streamed_pose(self) -> tuple[float, float, float, float] | None:
+        """Pose del 30004, sin viaje por la red. None: hay que preguntarla.
+
+        El paquete viene en las coordenadas base, así que con otro usuario u
+        otra herramienta no coincide con los puntos que se mandan.
+        """
+        reader = self._feedback
+        if not self.feedback_pose or reader is None or self.user or self.tool:
+            return None
+        return reader.pose(FEEDBACK_POSE_MAX_AGE_S)
+
     async def _timed_pose(self, pose_fn: Callable[[], tuple]) -> tuple:
+        streamed = self._streamed_pose()
+        if streamed is not None:
+            # Preguntar la pose en cada orden costaba otro viaje igual al del
+            # MovL: el envío iba a la mitad y la cola se vaciaba en las curvas.
+            self._motion["pose_streamed"] = int(self._motion["pose_streamed"]) + 1
+            return streamed
         started = time.monotonic()
         try:
             return await asyncio.to_thread(pose_fn)
@@ -633,6 +659,7 @@ class MG400Client(RobotClient):
             far_y=far_y,
             move_timeout_s=optional_float("ROBOT_MOVE_TIMEOUT_S", 60.0),
             global_speed=optional_int("ROBOT_GLOBAL_SPEED", GLOBAL_SPEED_PERCENT),
+            feedback_pose=optional_int("ROBOT_FEEDBACK_POSE", 1) != 0,
         )
 
     def set_frame(self, frame: Frame | None, lift_mm: float, margin_mm: float) -> None:
@@ -1616,6 +1643,7 @@ class MG400Client(RobotClient):
         inicial: float | None = None
         quieto_desde: float | None = None
         previo: tuple[float, float] | None = None
+        previo_en = 0.0
         while time.monotonic() < limite:
             if self._cancel:
                 raise DrawCancelled()
@@ -1633,15 +1661,19 @@ class MG400Client(RobotClient):
             # Con CP=100 la esquina que se espera pudo quedar a 3 mm y nunca
             # "llegar"; sin esto se esperaban los 6 s con el brazo parado.
             fin = self._queue_end
+            leido = time.monotonic()
+            separadas = self._streamed_pose() is None or leido - previo_en >= _STILL_WINDOW_S
             if (
-                previo is not None
+                separadas
+                and previo is not None
                 and fin is not None
                 and math.hypot(px - previo[0], py - previo[1]) <= _STILL_MM
                 and math.hypot(px - fin[0], py - fin[1]) <= _SETTLED_MM
             ):
                 self._queue_idle = True
                 return "ok"
-            previo = (px, py)
+            if separadas or previo is None:
+                previo, previo_en = (px, py), leido
             if distancia <= self.arrival_tolerance_mm:
                 return "ok"
             if ya_paso(mejor, distancia, self.arrival_tolerance_mm):
