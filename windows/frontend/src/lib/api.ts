@@ -20,6 +20,30 @@ export interface SketchResponse {
   strokes: { points: [number, number][] }[]
   /** Métricas: nº de trazos, longitud en mm, tiempo estimado... */
   stats: Record<string, number | string | boolean> & { ai?: SketchAi }
+  /** Centro (x, y) y tamaño de los rasgos en px de la vista previa. `null` si no se reconoció la cara. */
+  anchor?: [number, number, number] | null
+  /** Altura donde acaba el retrato y empieza el rótulo, en px. */
+  caption_top?: number
+}
+
+/** Vista previa con lo necesario para encimarla con otra de la misma persona. */
+export interface SketchPicture {
+  image: string
+  width: number
+  height: number
+  anchor: [number, number, number] | null
+  captionTop: number
+}
+
+export function pictureOf(sketch: SketchResponse): SketchPicture {
+  const height = Number(sketch.stats.height)
+  return {
+    image: sketch.image,
+    width: Number(sketch.stats.width),
+    height,
+    anchor: sketch.anchor ?? null,
+    captionTop: sketch.caption_top ?? height,
+  }
 }
 
 /** Quién puso las líneas. `provider: 'xdog'` es el método sin IA, por gusto o porque la IA falló. */

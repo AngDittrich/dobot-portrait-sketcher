@@ -18,8 +18,8 @@ HAIR = 0.95
 CAPTION_BAND = 0.17
 
 
-def find_face(image: np.ndarray, model: Path) -> tuple[float, float, float, float] | None:
-    """Caja (x, y, ancho, alto) de la cara más grande, o None."""
+def _largest_face(image: np.ndarray, model: Path) -> np.ndarray | None:
+    """Fila de YuNet de la cara más grande, en px de la imagen: caja, ojos, nariz y boca."""
     if not model.exists():
         return None
     height, width = image.shape[:2]
@@ -31,8 +31,29 @@ def find_face(image: np.ndarray, model: Path) -> tuple[float, float, float, floa
     _, faces = detector.detect(small)
     if faces is None or not len(faces):
         return None
-    face = max(faces, key=lambda f: f[2] * f[3])
-    return tuple(float(value) / scale for value in face[:4])  # type: ignore[return-value]
+    return max(faces, key=lambda f: f[2] * f[3])[:14] / scale
+
+
+def find_face(image: np.ndarray, model: Path) -> tuple[float, float, float, float] | None:
+    """Caja (x, y, ancho, alto) de la cara más grande, o None."""
+    face = _largest_face(image, model)
+    return None if face is None else tuple(float(value) for value in face[:4])  # type: ignore[return-value]
+
+
+def face_anchor(image: np.ndarray, model: Path) -> tuple[float, float, float] | None:
+    """Centro (x, y) y tamaño de los rasgos, para encimar dos dibujos de la misma persona.
+
+    Sale de los ojos y la boca y no de la caja: la caja crece con el pelo, que
+    cada método dibuja distinto.
+    """
+    face = _largest_face(image, model)
+    if face is None:
+        return None
+    right_eye, left_eye, _nose, right_mouth, left_mouth = face[4:14].reshape(5, 2)
+    eyes, mouth = (right_eye + left_eye) / 2.0, (right_mouth + left_mouth) / 2.0
+    size = np.linalg.norm(left_eye - right_eye) + np.linalg.norm(mouth - eyes)
+    center = (eyes + mouth) / 2.0
+    return (float(center[0]), float(center[1]), float(size)) if size > 0 else None
 
 
 def portrait_window(

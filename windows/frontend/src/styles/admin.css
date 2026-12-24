@@ -1120,25 +1120,22 @@
   gap: 0.45rem;
 }
 
-.admin-draw .swipe-body {
-  background: rgba(255, 255, 255, 0.035);
-  border: 1px solid var(--hairline-soft);
-  border-radius: var(--radius);
-  padding: 1.15rem 1.25rem;
+.admin-draw-stage > img {
+  display: block;
+  max-width: 100%;
+  max-height: 60vh;
+  margin: 0 auto;
+  border-radius: 10px;
+}
+
+.admin-draw-stage .admin-card-note,
+.admin-draw-stage .admin-empty {
   text-align: center;
 }
 
-.admin-draw .swipe-body img {
-  display: block;
-  max-width: 100%;
-  margin: 0 auto;
-  object-fit: contain;
-  border-radius: 12px;
-  background: #fff;
-}
-
-.admin-draw .swipe-body .admin-press {
-  margin-top: 0.8rem;
+.admin-draw-stage .admin-draw-actions {
+  justify-content: center;
+  margin-top: 0.9rem;
 }
 
 .admin-draw .admin-progress {

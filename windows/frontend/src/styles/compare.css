@@ -1,0 +1,88 @@
+/* Antes y después en un solo cuadro: panel (Dibujar) y cabina (confirm). */
+.compare {
+  /* Alto máximo del cuadro; el ancho sale de la proporción del dibujo. */
+  --compare-height: 56vh;
+  width: min(100%, calc(var(--compare-height) * var(--compare-ratio)));
+  margin: 0 auto;
+}
+
+.compare-titles {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.6rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: rgba(226, 232, 240, 0.88);
+}
+
+.compare-frame {
+  position: relative;
+  aspect-ratio: var(--compare-ratio);
+  overflow: hidden;
+  border-radius: 10px;
+  background: #fff;
+  cursor: ew-resize;
+  touch-action: pan-y;
+  user-select: none;
+}
+
+.compare-after {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.compare-before {
+  position: absolute;
+  inset: 0 0 auto;
+  overflow: hidden;
+  background: #fff;
+  clip-path: inset(0 calc(100% - var(--compare-split)) 0 0);
+}
+
+.compare-before img {
+  position: absolute;
+  max-width: none;
+  height: auto;
+}
+
+/* La misma luz que recorre la pantalla, en vertical y en la mano del visitante. */
+.compare-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--compare-split);
+  width: 3px;
+  transform: translateX(-50%);
+  background: linear-gradient(
+    180deg,
+    rgba(34, 211, 238, 0.95) 0%,
+    rgba(232, 163, 23, 0.95) 50%,
+    rgba(34, 211, 238, 0.95) 100%
+  );
+  box-shadow: 0 0 13px rgba(34, 211, 238, 0.65);
+  outline: none;
+}
+
+.compare-grip {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border: 2px solid rgba(34, 211, 238, 0.95);
+  border-radius: 50%;
+  background: #081226;
+  color: #fff;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 4px 16px rgba(2, 8, 20, 0.4);
+}
+
+.compare-line:focus-visible .compare-grip {
+  outline: 3px solid rgba(232, 163, 23, 0.95);
+  outline-offset: 2px;
+}

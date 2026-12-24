@@ -111,6 +111,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+FACE_MODEL = MODELS_DIR / "face_detection_yunet_2023mar.onnx"
 renderer = PortraitRenderer(MODELS_DIR)
 # Los modelos de OpenCV no aguantan dos fotos a la vez: la comparación del panel
 # pide dos bocetos juntos y uno fallaba con error 500.
@@ -289,9 +290,7 @@ def build_sketch(
     if source == "ink":
         drawing = image
         if frame_ratio:
-            zoomed = framing.zoom_portrait(
-                image, MODELS_DIR / "face_detection_yunet_2023mar.onnx", frame_ratio
-            )
+            zoomed = framing.zoom_portrait(image, FACE_MODEL, frame_ratio)
             if zoomed is not None:
                 drawing, framed = zoomed, True
         mask = vectorize_ops.mask_from_dark(drawing)
@@ -359,8 +358,14 @@ def build_sketch(
 
     ordered = [stroke for stroke, _ in vectorize_ops.order_strokes(strokes_px)]
     caption_from = len(ordered)
+    # Altura donde acaba el retrato y empieza el rótulo.
+    caption_top = float(crop_height)
     if with_caption:
         ordered, crop_height = append_caption(ordered, crop_width, crop_height)
+        ends = [float(stroke[:, 1].max()) for stroke in ordered[:caption_from]]
+        starts = [float(stroke[:, 1].min()) for stroke in ordered[caption_from:]]
+        if ends and starts:
+            caption_top = (max(ends) + min(starts)) / 2.0
     strokes_before = len(ordered)
     before = vectorize_ops.render_black_strokes(ordered, crop_width, crop_height, thickness=2)
     planned = plan_robot_path(
@@ -411,6 +416,9 @@ def build_sketch(
         ],
         "segments": trajectory_segments,
         "stats": stats,
+        # Para encimar en pantalla dos versiones del mismo retrato.
+        "anchor": framing.face_anchor(preview, FACE_MODEL),
+        "caption_top": caption_top,
         "archive": {
             "images": {
                 "01-original.jpg": image,

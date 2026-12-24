@@ -1286,38 +1286,17 @@
 }
 
 .booth-stage.is-confirm .booth-print {
-  display: block;
-  padding: 1.4rem 0;
+  padding-bottom: 10%;
 }
 
-.booth-print .swipe {
-  --swipe-card: 52%;
-  display: flex;
-  flex-direction: column;
-  height: 100%;
+.booth-stage.is-confirm .booth-print:has(.compare) {
+  padding: 1.2rem;
+  container-type: size;
 }
 
-.booth-print .swipe-view {
-  flex: 1;
-  min-height: 0;
-}
-
-.booth-print .swipe-track,
-.booth-print .swipe-slide,
-.booth-print .swipe-body {
-  height: 100%;
-}
-
-.booth-print .swipe-body {
-  display: grid;
-  grid-template-rows: minmax(0, 1fr);
-  place-items: center;
-}
-
-@media (orientation: portrait) {
-  .booth-print .swipe {
-    --swipe-card: 80%;
-  }
+.booth-print .compare {
+  /* Lo que deja el visor bajo los dos títulos. */
+  --compare-height: calc(100cqh - 2.4rem);
 }
 
 /* ---------- Escena de dibujo: hoja en papel ---------- */

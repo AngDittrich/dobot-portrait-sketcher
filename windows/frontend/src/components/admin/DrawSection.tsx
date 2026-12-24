@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { cancelActiveJob, getJob, postJob, postSketch } from '../../lib/api'
+import { cancelActiveJob, getJob, pictureOf, postJob, postSketch } from '../../lib/api'
 import type { AdminStatus, SketchResponse } from '../../lib/api'
-import { SwipeCards } from '../SwipeCards'
+import { CompareSlider } from '../CompareSlider'
 
 const ACCEPT = ['image/jpeg', 'image/png', 'image/webp']
 
@@ -15,9 +15,7 @@ interface Result {
 
 const EMPTY: Result = { loading: false, sketch: null, error: '' }
 const LOADING: Result = { loading: true, sketch: null, error: '' }
-const TITLES: Record<Side, string> = { sin: 'Sin IA', con: 'Con IA' }
-/** Orden de las tarjetas: foto, sin IA, con IA. */
-const CARD_OF: Record<Side, number> = { sin: 1, con: 2 }
+const TITLES: Record<Side, string> = { sin: 'sin IA', con: 'con IA' }
 
 function readFile(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -52,11 +50,10 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
   const aiFileRef = useRef<HTMLInputElement | null>(null)
   const [fileName, setFileName] = useState('')
   const [image, setImage] = useState<string | null>(null)
-  /** Ancho entre alto de la foto. Los dos dibujos se enseñan en ese mismo marco. */
+  /** Ancho entre alto de la foto: el dibujo con IA que se suba sale en ese mismo marco. */
   const [ratio, setRatio] = useState<number | undefined>(undefined)
   const [results, setResults] = useState<Record<Side, Result>>({ sin: EMPTY, con: EMPTY })
   const [drawing, setDrawing] = useState<Side | null>(null)
-  const [card, setCard] = useState(0)
   const [error, setError] = useState('')
   const [jobId, setJobId] = useState<string | null>(null)
   const [progress, setProgress] = useState(0)
@@ -126,7 +123,6 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
     if (!data) return
     setFileName(file?.name ?? '')
     setImage(data)
-    setCard(0)
     setResults({ sin: EMPTY, con: EMPTY })
   }
 
@@ -134,7 +130,6 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
     if (!image || preparing) return
     clearJob()
     setResults({ sin: LOADING, con: LOADING })
-    setCard(CARD_OF.sin)
     const run = async (side: Side) => {
       try {
         const sketch = await postSketch(image, [], 'retrato', 'photo', false, side === 'con')
@@ -158,7 +153,6 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
     const data = await load(file)
     if (!data) return
     put('con', LOADING)
-    setCard(CARD_OF.con)
     try {
       put('con', { ...EMPTY, sketch: await postSketch(data, [], 'retrato', 'ink', false, true, ratio) })
     } catch (reason) {
@@ -200,41 +194,41 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
 
   const percent = Math.round(Math.min(1, Math.max(0, progress)) * 100)
 
-  const frame = ratio ? { aspectRatio: ratio, width: `min(100%, calc(46vh * ${ratio}))` } : undefined
+  const { sin, con } = results
+  const single = sin.sketch ?? con.sketch
+  const problem = con.error || sin.error
 
-  function panel(side: Side) {
-    const { loading, sketch, error: problem } = results[side]
-    const estimate = sketch ? secondsOf(sketch) : null
+  function drawButton(side: Side) {
+    const { sketch } = results[side]
+    if (!sketch) return null
+    const estimate = secondsOf(sketch)
     return (
-      <>
-        {sketch ? (
-          <>
-            <img
-              src={sketch.image}
-              alt={`Dibujo ${TITLES[side].toLowerCase()}`}
-              draggable={false}
-              style={frame}
-            />
-            <p className="admin-card-note">
-              {`${sketch.strokes.length} trazos`}
-              {estimate !== null ? ` · ${Math.round(estimate)} s` : ''}
-            </p>
-            <button type="button" className="admin-press" disabled={busy} onClick={() => void draw(side)}>
-              {jobStatus === 'drawing' && drawing === side ? `Dibujando ${percent}%` : 'Dibujar este'}
-            </button>
-          </>
-        ) : (
-          <p className="admin-empty">
-            {loading ? 'Preparando…' : problem || 'Aquí aparece el dibujo.'}
-          </p>
-        )}
-        {side === 'con' && !loading && !sketch && problem && (
-          <button type="button" className="admin-press" disabled={busy} onClick={() => aiFileRef.current?.click()}>
-            Subir dibujo hecho con IA
-          </button>
-        )}
-      </>
+      <button type="button" className="admin-press" disabled={busy} onClick={() => void draw(side)}>
+        {jobStatus === 'drawing' && drawing === side
+          ? `Dibujando ${percent}%`
+          : `Dibujar ${TITLES[side]}${estimate === null ? '' : ` · ${Math.round(estimate)} s`}`}
+      </button>
     )
+  }
+
+  function picture() {
+    if (sin.sketch && con.sketch) {
+      return <CompareSlider key={con.sketch.id} before={pictureOf(sin.sketch)} after={pictureOf(con.sketch)} />
+    }
+    if (single) {
+      return <img src={single.image} alt={sin.sketch ? 'Retrato sin IA' : 'Retrato con IA'} draggable={false} />
+    }
+    if (image) {
+      return (
+        <img
+          src={image}
+          alt="Foto elegida"
+          draggable={false}
+          onLoad={({ currentTarget: photo }) => setRatio(photo.naturalWidth / photo.naturalHeight)}
+        />
+      )
+    }
+    return <p className="admin-empty">Elige una foto para empezar.</p>
   }
 
   return (
@@ -296,29 +290,20 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
         {error && <p className="admin-empty">{error}</p>}
       </section>
 
-      <SwipeCards
-        index={card}
-        onChange={setCard}
-        cards={[
-          {
-            id: 'foto',
-            title: 'Foto',
-            content: image ? (
-              <img
-                src={image}
-                alt="Foto elegida"
-                draggable={false}
-                style={frame}
-                onLoad={({ currentTarget: photo }) => setRatio(photo.naturalWidth / photo.naturalHeight)}
-              />
-            ) : (
-              <p className="admin-empty">Elige una foto para empezar.</p>
-            ),
-          },
-          { id: 'sin', title: TITLES.sin, content: panel('sin') },
-          { id: 'con', title: TITLES.con, content: panel('con') },
-        ]}
-      />
+      <section className="admin-card admin-draw-stage">
+        {picture()}
+        {preparing && <p className="admin-card-note">Preparando…</p>}
+        {!preparing && problem && <p className="admin-empty">{problem}</p>}
+        <div className="admin-draw-actions">
+          {drawButton('sin')}
+          {drawButton('con')}
+          {!preparing && image && !con.sketch && con.error && (
+            <button type="button" className="admin-press" disabled={busy} onClick={() => aiFileRef.current?.click()}>
+              Subir dibujo hecho con IA
+            </button>
+          )}
+        </div>
+      </section>
     </div>
   )
 }

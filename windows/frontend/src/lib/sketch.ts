@@ -9,8 +9,8 @@
  * respaldo: si el backend no está levantado, la cabina sigue funcionando.
  */
 
-import { postSketch } from './api'
-import type { SketchResponse } from './api'
+import { pictureOf, postSketch } from './api'
+import type { SketchPicture, SketchResponse } from './api'
 
 /** Ancho máximo de trabajo: suficiente para pantalla y ágil para el blur. */
 const MAX_WIDTH = 1024
@@ -28,12 +28,12 @@ export interface SketchStroke {
 
 /** Lo que necesita la cabina: la imagen y los trazos que la forman. */
 export interface SketchDetail {
-  /** Id en el backend. `null` si se dibujó en el navegador. */
-  id: string | null
   /** Las líneas las puso la IA, no el método de respaldo. */
   ai: boolean
   image: string
   strokes: SketchStroke[]
+  /** `null` si se dibujó en el navegador. */
+  picture: SketchPicture | null
 }
 
 /**
@@ -50,17 +50,17 @@ export async function generateSketchDetail(
     return detailOf(result)
   } catch (error) {
     console.warn('El backend no respondió; se usa el sketch local.', error)
-    return { image: await generateSketchLocal(photoDataUrl), strokes: [], id: null, ai: false }
+    return { image: await generateSketchLocal(photoDataUrl), strokes: [], ai: false, picture: null }
   }
 }
 
 function detailOf(result: SketchResponse): SketchDetail {
   const provider = result.stats?.ai?.provider
   return {
-    id: result.id,
     ai: Boolean(provider) && provider !== 'xdog',
     image: result.image,
     strokes: result.strokes ?? [],
+    picture: pictureOf(result),
   }
 }
 

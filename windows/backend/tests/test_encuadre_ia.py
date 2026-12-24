@@ -68,3 +68,20 @@ def test_dos_fotos_a_la_vez_no_entran_juntas_a_los_modelos(monkeypatch) -> None:
     with ThreadPoolExecutor(2) as pool:
         list(pool.map(lambda _: build_sketch(foto, SketchParams(use_ai=False)), range(2)))
     assert juntas == [1, 1]
+
+
+def test_el_ancla_sale_de_los_ojos_y_la_boca(monkeypatch) -> None:
+    fila = np.array([100, 80, 200, 260, 150, 180, 250, 180, 200, 220, 160, 280, 240, 280], float)
+    monkeypatch.setattr(framing, "_largest_face", lambda *_: fila)
+    assert framing.face_anchor(np.zeros((10, 10, 3), np.uint8), None) == (200.0, 230.0, 200.0)
+
+
+def test_el_boceto_dice_donde_empieza_el_rotulo() -> None:
+    imagen = np.full((80, 220, 3), 255, np.uint8)
+    imagen[36:44, 30:190] = 0
+    con = build_sketch(imagen, SketchParams(), source="ink", caption=True)
+    sin = build_sketch(imagen, SketchParams(), source="ink")
+    assert con["anchor"] is None
+    letras = min(y for trazo in con["strokes"][-5:] for _, y in trazo["points"])
+    assert con["strokes"][0]["points"][0][1] < con["caption_top"] < letras
+    assert sin["caption_top"] == sin["stats"]["height"]
