@@ -42,6 +42,22 @@
   height: 100%;
 }
 
+/* Se centra en lo que la línea deja libre, para que el robotito se vea entero. */
+.compare-failed {
+  position: absolute;
+  inset: 0 0 auto var(--compare-split);
+  display: grid;
+  place-items: center;
+  /* Por encima del agarre de la línea. */
+  padding-bottom: 38%;
+  overflow: hidden;
+  color: #000;
+}
+
+.compare-failed svg {
+  width: min(84%, 20rem);
+}
+
 .compare-before {
   position: absolute;
   inset: 0 0 auto;

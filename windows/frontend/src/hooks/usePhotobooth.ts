@@ -11,8 +11,7 @@ import {
 import type { SketchPicture } from '../lib/api'
 import { EMPTY_TRAITS, selectedTraitIds, toggleTrait } from '../lib/traits'
 import type { TraitGroup, TraitSelection } from '../lib/traits'
-import { whyNoAi } from '../lib/aiProblem'
-import { DEFAULT_STYLE, DRAWING_STYLES, isDrawingStyle } from '../lib/drawingStyles'
+import { DEFAULT_STYLE, isDrawingStyle } from '../lib/drawingStyles'
 import type { DrawingStyleId } from '../lib/drawingStyles'
 
 /**
@@ -54,10 +53,10 @@ export interface RobotJob {
   error: string | null
 }
 
-/** El mismo retrato sin IA y con IA, para la línea que los compara. */
+/** El mismo retrato sin IA y con IA, para la línea que los compara. Sin `after`, la IA falló. */
 export interface Comparison {
   before: SketchPicture
-  after: SketchPicture
+  after: SketchPicture | null
 }
 
 interface PhotoboothState {
@@ -72,8 +71,6 @@ interface PhotoboothState {
   plain: SketchDetail | null
   /** Progreso 0..1 del reveal (iris + transformación a sketch). */
   progress: number
-  /** Aviso para quien opera: sigue a la vista hasta que un retrato salga con IA. */
-  aiProblem: string | null
   toast: ToastData | null
   celebrationId: number
 }
@@ -145,7 +142,6 @@ const initialState: PhotoboothState = {
   sketches: {},
   plain: null,
   progress: 0,
-  aiProblem: null,
   toast: null,
   celebrationId: 0,
 }
@@ -155,7 +151,6 @@ function cleared(state: PhotoboothState, status: PhotoboothStatus, toast: ToastD
     ...initialState,
     status,
     celebrationId: state.celebrationId,
-    aiProblem: state.aiProblem,
     toast,
   }
 }
@@ -194,8 +189,7 @@ function reducer(state: PhotoboothState, action: Action): PhotoboothState {
     }
     case 'STYLE':
       if (!isDrawingStyle(action.id)) return state
-      // Ya con los dibujos listos solo se cambia entre los que llegaron.
-      if (state.status !== 'style' && !(state.status === 'confirm' && state.sketches[action.id])) return state
+      if (state.status !== 'style' && state.status !== 'confirm') return state
       return { ...state, styleId: action.id }
     case 'CONTINUE':
       if (state.status !== 'style') return state
@@ -209,7 +203,6 @@ function reducer(state: PhotoboothState, action: Action): PhotoboothState {
         sketches: action.sketches,
         plain: action.plain,
         progress: 1,
-        aiProblem: problemOf(action.sketches[state.styleId]),
       }
     case 'DRAW':
       if (state.status !== 'confirm' && state.status !== 'robotError') return state
@@ -233,16 +226,11 @@ function reducer(state: PhotoboothState, action: Action): PhotoboothState {
   }
 }
 
-/** Si la IA no entró, los dos dibujos son el mismo: no hay qué comparar. */
 function comparisonOf(sketch: SketchDetail | undefined, plain: SketchDetail | null): Comparison | null {
-  return sketch?.ai && sketch.picture && plain?.picture
-    ? { before: plain.picture, after: sketch.picture }
-    : null
-}
-
-function problemOf(sketch: SketchDetail | undefined): string | null {
-  if (!sketch || sketch.ai) return null
-  return sketch.id ? whyNoAi(sketch.aiProblem) : 'La cabina no tiene conexión con su programa.'
+  if (!sketch?.picture) return null
+  // Si la IA falló, lo que llegó ya es el dibujo local.
+  if (!sketch.ai) return { before: sketch.picture, after: null }
+  return plain?.picture ? { before: plain.picture, after: sketch.picture } : null
 }
 
 function makeToast(kind: ToastData['kind'], message: string): ToastData {
@@ -251,7 +239,8 @@ function makeToast(kind: ToastData['kind'], message: string): ToastData {
 
 export function usePhotobooth(webcamRef: RefObject<Webcam | null>) {
   const [state, dispatch] = useReducer(reducer, initialState)
-  const sketch = state.sketches[state.styleId]
+  // Si la IA falló solo hay un dibujo, el local, y vale para los dos estilos.
+  const sketch = state.sketches[state.styleId] ?? Object.values(state.sketches)[0]
   const sketchId = sketch?.id ?? null
   const [robotJob, setRobotJob] = useState<RobotJob | null>(null)
   const robotTimer = useRef<number | null>(null)
@@ -571,8 +560,6 @@ export function usePhotobooth(webcamRef: RefObject<Webcam | null>) {
     /** Trazos del boceto, para ir pintándolos mientras el robot dibuja. */
     strokes: sketch?.strokes ?? NO_STROKES,
     comparison: comparisonOf(sketch, state.plain),
-    /** Estilos que ya se pueden ver sin pedir nada más. */
-    readyStyles: DRAWING_STYLES.filter((style) => state.sketches[style.id]),
     inCameraFlow: CAMERA_FLOW.includes(state.status),
     idleLeftMs: waiting ? idleLeftMs : null,
     robotJob,

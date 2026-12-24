@@ -16,6 +16,7 @@ import { StylePicker } from './StylePicker'
 import { ThanksScreen } from './ThanksScreen'
 import { Toast } from './Toast'
 import { WelcomeScreen } from './WelcomeScreen'
+import { DRAWING_STYLES } from '../../lib/drawingStyles'
 import {
   actualCaptureSize,
   decideStepUp,
@@ -138,7 +139,7 @@ export function PhotoboothApp({ onOpenAdmin }: { onOpenAdmin: () => void }) {
   const heading = HEADINGS[booth.status]
   const hint =
     booth.status === 'confirm' && booth.comparison
-      ? 'Elige Retrato o Anime y mueve la línea para comparar. El robot dibuja la versión de IA.'
+      ? `Elige Retrato o Anime y mueve la línea para comparar. El robot dibuja la versión ${booth.comparison.after ? 'de IA' : 'Local'}.`
       : RAIL_HINTS[booth.status]
 
   return (
@@ -156,13 +157,7 @@ export function PhotoboothApp({ onOpenAdmin }: { onOpenAdmin: () => void }) {
             <span className="booth-brand-divider" aria-hidden="true" />
             <span className="booth-product">Robot Dobot</span>
           </div>
-          {booth.aiProblem ? (
-            <span className="booth-demo-note booth-demo-note--alert" role="alert">
-              Aviso al operador: {booth.aiProblem}
-            </span>
-          ) : (
-            <span className="booth-demo-note">Conectado al backend del robot</span>
-          )}
+          <span className="booth-demo-note">Conectado al backend del robot</span>
           <AdminDesk onOpenAdmin={onOpenAdmin} />
         </div>
       </header>
@@ -259,9 +254,9 @@ export function PhotoboothApp({ onOpenAdmin }: { onOpenAdmin: () => void }) {
                         />
                       )}
 
-                      {booth.status === 'confirm' && booth.readyStyles.length > 1 && (
+                      {booth.status === 'confirm' && booth.comparison && (
                         <div className="booth-style-switch" role="group" aria-label="Estilo del dibujo">
-                          {booth.readyStyles.map((style) => (
+                          {DRAWING_STYLES.map((style) => (
                             <button
                               key={style.id}
                               type="button"

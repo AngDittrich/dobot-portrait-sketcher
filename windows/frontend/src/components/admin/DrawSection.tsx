@@ -214,8 +214,8 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
   }
 
   function picture() {
-    if (sin.sketch && ai) {
-      return <CompareSlider before={pictureOf(sin.sketch)} after={pictureOf(ai)} />
+    if (sin.sketch && (ai || con.error)) {
+      return <CompareSlider before={pictureOf(sin.sketch)} after={ai && pictureOf(ai)} />
     }
     if (single) {
       return <img src={single.image} alt={sin.sketch ? 'Retrato local' : 'Retrato con IA'} draggable={false} />
