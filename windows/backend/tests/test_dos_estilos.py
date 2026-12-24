@@ -80,9 +80,11 @@ def test_dos_estilos_con_una_sola_consulta(monkeypatch) -> None:
 
     monkeypatch.setattr(providers, "_request_image", pedir)
     monkeypatch.setattr(providers, "load_settings", lambda: AJUSTES)
+    monkeypatch.setitem(main.ai_health, "problem", "de antes")
     bocetos = main.build_photo_sketches(FOTO, main.SketchParams(), ["chef"])
     assert list(bocetos) == ["retrato", "anime"]
     assert len(pedidos) == 1
+    assert main.ai_health["problem"] == ""
     assert "plain toque" in pedidos[0][1]
     assert [boceto["stats"]["ai"]["style"] for boceto in bocetos.values()] == ["retrato", "anime"]
 
@@ -96,5 +98,8 @@ def test_sin_clave_queda_solo_el_de_respaldo(monkeypatch) -> None:
 
     monkeypatch.setattr(providers, "load_settings", lambda: providers.Settings("auto", "a", "b", "", 5.0))
     monkeypatch.setattr(main, "build_sketch", respaldo)
+    monkeypatch.setitem(main.ai_health, "problem", "")
     assert list(main.build_photo_sketches(FOTO, main.SketchParams())) == ["retrato"]
     assert razones[0][0] is None and "ningún proveedor" in razones[0][1]
+    # El panel avisa al operador con esto, hasta que un retrato salga con IA.
+    assert "ningún proveedor" in main.ai_health["problem"]

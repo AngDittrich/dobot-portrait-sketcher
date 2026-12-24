@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { LogOut, Menu, OctagonX, ScrollText, Trash2, X } from 'lucide-react'
+import { whyNoAi } from '../../lib/aiProblem'
 import { adminActivity } from '../../lib/api'
 import type { AdminActivity, AdminStatus } from '../../lib/api'
 import { useAdminActions } from '../../hooks/useAdminActions'
@@ -223,6 +224,12 @@ export function AdminPage({
       {strip && (
         <p className="admin-strip" role="status">
           {strip}
+        </p>
+      )}
+
+      {status?.ai_problem && (
+        <p className="admin-strip" role="alert">
+          {whyNoAi(status.ai_problem)} Los retratos están saliendo sin IA.
         </p>
       )}
 

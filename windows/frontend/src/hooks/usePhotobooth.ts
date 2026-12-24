@@ -11,6 +11,7 @@ import {
 import type { SketchPicture } from '../lib/api'
 import { EMPTY_TRAITS, selectedTraitIds, toggleTrait } from '../lib/traits'
 import type { TraitGroup, TraitSelection } from '../lib/traits'
+import { whyNoAi } from '../lib/aiProblem'
 import { DEFAULT_STYLE, DRAWING_STYLES, isDrawingStyle } from '../lib/drawingStyles'
 import type { DrawingStyleId } from '../lib/drawingStyles'
 
@@ -71,6 +72,8 @@ interface PhotoboothState {
   plain: SketchDetail | null
   /** Progreso 0..1 del reveal (iris + transformación a sketch). */
   progress: number
+  /** Aviso para quien opera: sigue a la vista hasta que un retrato salga con IA. */
+  aiProblem: string | null
   toast: ToastData | null
   celebrationId: number
 }
@@ -142,23 +145,25 @@ const initialState: PhotoboothState = {
   sketches: {},
   plain: null,
   progress: 0,
+  aiProblem: null,
   toast: null,
   celebrationId: 0,
 }
 
-function cleared(status: PhotoboothStatus, extra?: Partial<PhotoboothState>): PhotoboothState {
+function cleared(state: PhotoboothState, status: PhotoboothStatus, toast: ToastData | null = null): PhotoboothState {
   return {
     ...initialState,
     status,
-    celebrationId: extra?.celebrationId ?? 0,
-    toast: extra?.toast ?? null,
+    celebrationId: state.celebrationId,
+    aiProblem: state.aiProblem,
+    toast,
   }
 }
 
 function reducer(state: PhotoboothState, action: Action): PhotoboothState {
   switch (action.type) {
     case 'BEGIN':
-      return cleared('camera', { celebrationId: state.celebrationId })
+      return cleared(state, 'camera')
     case 'START':
       return { ...state, status: 'countdown', countdown: COUNTDOWN_FROM }
     case 'RELEASE':
@@ -198,7 +203,14 @@ function reducer(state: PhotoboothState, action: Action): PhotoboothState {
     case 'PROGRESS':
       return { ...state, progress: action.value }
     case 'REVEALED':
-      return { ...state, status: 'confirm', sketches: action.sketches, plain: action.plain, progress: 1 }
+      return {
+        ...state,
+        status: 'confirm',
+        sketches: action.sketches,
+        plain: action.plain,
+        progress: 1,
+        aiProblem: problemOf(action.sketches[state.styleId]),
+      }
     case 'DRAW':
       if (state.status !== 'confirm' && state.status !== 'robotError') return state
       return { ...state, status: 'drawing' }
@@ -208,13 +220,10 @@ function reducer(state: PhotoboothState, action: Action): PhotoboothState {
     case 'THANKS':
       return { ...state, status: 'thanks', celebrationId: state.celebrationId + 1 }
     case 'RETAKE':
-      return cleared('camera', { celebrationId: state.celebrationId })
+      return cleared(state, 'camera')
     case 'TIMEOUT':
     case 'ATTRACT':
-      return cleared('attract', {
-        celebrationId: state.celebrationId,
-        toast: action.type === 'ATTRACT' ? action.toast : null,
-      })
+      return cleared(state, 'attract', action.type === 'ATTRACT' ? action.toast : null)
     case 'TOAST':
       return { ...state, toast: action.toast }
     case 'DISMISS_TOAST':
@@ -229,6 +238,11 @@ function comparisonOf(sketch: SketchDetail | undefined, plain: SketchDetail | nu
   return sketch?.ai && sketch.picture && plain?.picture
     ? { before: plain.picture, after: sketch.picture }
     : null
+}
+
+function problemOf(sketch: SketchDetail | undefined): string | null {
+  if (!sketch || sketch.ai) return null
+  return sketch.id ? whyNoAi(sketch.aiProblem) : 'La cabina no tiene conexión con su programa.'
 }
 
 function makeToast(kind: ToastData['kind'], message: string): ToastData {

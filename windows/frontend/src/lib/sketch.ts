@@ -33,6 +33,8 @@ export interface SketchDetail {
   id: string | null
   /** Las líneas las puso la IA, no el método de respaldo. */
   ai: boolean
+  /** Por qué no entró la IA, para avisar a quien opera la cabina. */
+  aiProblem?: string
   image: string
   strokes: SketchStroke[]
   /** `null` si se dibujó en el navegador. */
@@ -71,6 +73,7 @@ function detailOf(result: SketchResponse): SketchDetail {
   return {
     id: result.id,
     ai: Boolean(provider) && provider !== 'xdog',
+    aiProblem: result.stats?.ai?.fallback_reason,
     image: result.image,
     strokes: result.strokes ?? [],
     picture: pictureOf(result),

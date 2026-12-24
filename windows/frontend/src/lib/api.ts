@@ -149,6 +149,8 @@ export interface AdminStatus {
   /** Hojas que quedan. `null` si no se lleva la cuenta. */
   stack?: PaperStack | null
   stack_error?: string
+  /** Por qué el último retrato salió sin IA. Vacío si entró. */
+  ai_problem?: string
   /** Ángulo en el que la muñeca se queda siempre (-50). */
   j4_fixed?: number | null
   /** Cómo se calcula R: "j1+j4" (lo normal en el MG400) o "j4". */

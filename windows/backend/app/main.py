@@ -137,6 +137,8 @@ sketches = SketchStore()
 jobs = JobStore()
 # Contadores desde el arranque (el JobStore es LRU y olvida; esto no).
 activity_totals = {"done": 0, "error": 0}
+# Por qué el último retrato salió sin IA. Vacío si entró: el panel avisa con esto.
+ai_health = {"problem": ""}
 
 
 def remaining_eta_seconds(estimated_seconds: float, started_at: float, now: float | None = None) -> float:
@@ -450,7 +452,10 @@ def build_photo_sketches(
     try:
         drawings = providers.generate_drawings(image, models_dir=MODELS_DIR, traits=traits)
     except providers.SketchProviderError as exc:
+        ai_health["problem"] = str(exc)
+        robot_log.warning("el retrato salió sin IA: %s", exc)
         return {DEFAULT_STYLE: build_sketch(image, params, fallback_reason=str(exc))}
+    ai_health["problem"] = ""
     return {style: build_sketch(image, params, drawing) for style, drawing in drawings.items()}
 
 
@@ -834,6 +839,7 @@ async def admin_status(x_admin_token: str | None = Header(default=None)) -> dict
         "calibration": _calibration_of(getattr(robot, "frame", None), getattr(robot, "margin_mm", None)),
         "sheets": sheet_ops.catalog(),
         **_stack_status(),
+        "ai_problem": ai_health["problem"],
         "j4_fixed": getattr(robot, "j4_fixed", None),
         "j4_model": getattr(robot, "r_model", None),
     }

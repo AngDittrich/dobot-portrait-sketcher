@@ -198,6 +198,10 @@
   text-overflow: ellipsis;
 }
 
+.booth-demo-note--alert {
+  color: #fcd34d;
+}
+
 /* ---------- Main ---------- */
 .booth-main {
   position: relative;

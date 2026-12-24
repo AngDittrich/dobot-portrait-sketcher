@@ -349,6 +349,12 @@
   font-size: 0.84rem;
 }
 
+/* Algo pide atención: la IA no entró. */
+.admin-strip[role='alert'] {
+  border-left-color: #fbbf24;
+  color: #fde68a;
+}
+
 /* ---------- Cuerpo: nav lateral + contenido ---------- */
 .admin-body {
   flex: 1 1 auto;
