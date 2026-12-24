@@ -6,6 +6,9 @@
  * (por ejemplo el PC que tiene el robot) se define `VITE_API_BASE=http://IP:8000`.
  */
 
+import { DEFAULT_STYLE } from './drawingStyles'
+import type { DrawingStyleId } from './drawingStyles'
+
 /** Base del backend. Vacío = mismo origen (proxy de Vite en desarrollo). */
 export const API_BASE = (import.meta.env.VITE_API_BASE ?? '').trim().replace(/\/$/, '')
 
@@ -24,6 +27,8 @@ export interface SketchResponse {
   anchor?: [number, number, number] | null
   /** Altura donde acaba el retrato y empieza el rótulo, en px. */
   caption_top?: number
+  /** El otro estilo, de la misma consulta a la IA. Vacío si la IA no entró. */
+  others?: Partial<Record<DrawingStyleId, SketchResponse>>
 }
 
 /** Vista previa con lo necesario para encimarla con otra de la misma persona. */
@@ -68,13 +73,6 @@ export interface JobStatus {
   error: string | null
 }
 
-/** Último boceto generado: lo usa el hook para mandarlo al robot. */
-let lastSketchId: string | null = null
-
-export function getLastSketchId(): string | null {
-  return lastSketchId
-}
-
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
@@ -90,32 +88,37 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 /** Foto (data URL) y rasgos elegidos -> boceto en el servidor.
 
  * `source: 'ink'` calca lo oscuro, sin modelo. Lleva el rótulo, como un retrato.
- * `remember: false` no pisa el boceto que la cabina está por mandar.
+ * `style` es el que viene primero; el otro llega en `others` sin otra consulta.
  * `frameRatio` (solo con `ink`) acerca a cabeza y hombros en el marco de la foto.
  * `useAi: false` usa el método sin IA aunque haya clave.
  */
 export async function postSketch(
   image: string,
-  traits: string[] = [],
-  style = 'caricatura',
-  source: 'photo' | 'ink' = 'photo',
-  remember = true,
-  useAi = true,
-  frameRatio?: number,
+  {
+    traits = [],
+    style = DEFAULT_STYLE,
+    source = 'photo',
+    useAi = true,
+    frameRatio,
+  }: {
+    traits?: string[]
+    style?: DrawingStyleId
+    source?: 'photo' | 'ink'
+    useAi?: boolean
+    frameRatio?: number
+  } = {},
 ): Promise<SketchResponse> {
-  const data = await request<SketchResponse>('/api/sketch', {
+  return request<SketchResponse>('/api/sketch', {
     method: 'POST',
     body: JSON.stringify({ image, traits, style, source, caption: true, frame_ratio: frameRatio && Math.min(3, Math.max(0.3, frameRatio)), params: { use_ai: useAi } }),
   })
-  if (remember) lastSketchId = data.id
-  return data
 }
 
 /** Boceto aprobado -> trabajo de dibujo del robot. */
-export async function postJob(sketchId?: string | null): Promise<JobResponse> {
+export async function postJob(sketchId: string): Promise<JobResponse> {
   return request<JobResponse>('/api/jobs', {
     method: 'POST',
-    body: JSON.stringify({ sketch_id: sketchId ?? lastSketchId }),
+    body: JSON.stringify({ sketch_id: sketchId }),
   })
 }
 

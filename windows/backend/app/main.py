@@ -36,7 +36,7 @@ from app.pipeline import framing, providers  # noqa: E402
 from app.pipeline import vectorize as vectorize_ops  # noqa: E402
 from app.pipeline.caption import append_caption  # noqa: E402
 from app.pipeline.robot_path import plan_robot_path  # noqa: E402
-from app.pipeline.providers import DEFAULT_STYLE  # noqa: E402
+from app.pipeline.providers import DEFAULT_STYLE, resolve_style  # noqa: E402
 from app.pipeline.portrait import PortraitRenderer  # noqa: E402
 from app.admin_ops import (  # noqa: E402
     AdminOpError,
@@ -245,7 +245,7 @@ class SketchRequest(BaseModel):
     params: SketchParams = Field(default_factory=SketchParams)
     # Ids de rasgo (chef, sombrero…). El texto libre no se reenvía al modelo.
     traits: list[str] = Field(default_factory=list)
-    # retrato, caricatura, anime o cartoon. Otro valor cae en caricatura.
+    # Cuál de los dos va primero: retrato o anime. Otro valor cae en retrato.
     style: str = DEFAULT_STYLE
     # photo: la misma ruta que un visitante. ink: calca lo oscuro, sin modelo
     # y, salvo que se pida con `caption`, sin el rótulo SYSCOM ROBOTICS.
@@ -264,18 +264,16 @@ class JobRequest(BaseModel):
 def build_sketch(
     image,
     params: SketchParams,
-    traits: list[str] | None = None,
-    style: str | None = None,
+    drawing: providers.Drawing | None = None,
     source: str = "photo",
     caption: bool = False,
     frame_ratio: float | None = None,
+    fallback_reason: str | None = None,
 ) -> dict:
     """Foto -> líneas -> trazos -> SVG + trayectoria en mm.
 
-    Las líneas las pone el proveedor de IA (`providers.py`). Si no hay red, no
-    hay key o el modelo falla, se cae al XDoG congelado y la cabina sigue
-    funcionando: un boceto peor es mejor que una pantalla de error delante del
-    visitante.
+    `drawing` son las líneas que puso el proveedor de IA (`providers.py`). Sin
+    él, una foto va al XDoG congelado.
 
     `source="ink"` no llama al modelo: lo oscuro de la imagen ya es la tinta,
     y solo lleva el rótulo si se pide con `caption`. Una foto lo lleva siempre.
@@ -288,23 +286,20 @@ def build_sketch(
     with_caption = True
     framed = False
     if source == "ink":
-        drawing = image
+        lines = image
         if frame_ratio:
             zoomed = framing.zoom_portrait(image, FACE_MODEL, frame_ratio)
             if zoomed is not None:
-                drawing, framed = zoomed, True
-        mask = vectorize_ops.mask_from_dark(drawing)
+                lines, framed = zoomed, True
+        mask = vectorize_ops.mask_from_dark(lines)
         if int(mask.max()) == 0:
             raise ValueError("la imagen no tiene líneas oscuras")
         ai_meta = {"provider": "tinta", "model": "calco", "seconds": 0}
         with_caption = caption
-    elif params.use_ai:
-        try:
-            mask, ai_meta, stages = providers.generate_mask(
-                image, models_dir=MODELS_DIR, traits=traits, style=style
-            )
-        except providers.SketchProviderError as exc:
-            ai_meta = {"provider": "xdog", "fallback_reason": str(exc)}
+    elif drawing is not None:
+        mask, ai_meta, stages = drawing.mask, drawing.meta, drawing.stages
+    elif fallback_reason is not None:
+        ai_meta = {"provider": "xdog", "fallback_reason": fallback_reason}
 
     portrait: dict = {}
     face_box = None
@@ -439,6 +434,26 @@ def build_sketch(
     }
 
 
+def build_photo_sketches(
+    image,
+    params: SketchParams,
+    traits: list[str] | None = None,
+) -> dict[str, dict]:
+    """Foto -> un boceto por estilo, con una sola consulta a la IA.
+
+    Si no hay red, no hay key o el modelo falla, queda solo el del XDoG y la
+    cabina sigue funcionando: un boceto peor es mejor que una pantalla de error
+    delante del visitante.
+    """
+    if not params.use_ai:
+        return {DEFAULT_STYLE: build_sketch(image, params)}
+    try:
+        drawings = providers.generate_drawings(image, models_dir=MODELS_DIR, traits=traits)
+    except providers.SketchProviderError as exc:
+        return {DEFAULT_STYLE: build_sketch(image, params, fallback_reason=str(exc))}
+    return {style: build_sketch(image, params, drawing) for style, drawing in drawings.items()}
+
+
 @app.get("/api/health")
 def health() -> dict:
     return {
@@ -468,6 +483,22 @@ def _store_archive(sketch_id: str, result: dict) -> None:
         robot_log.exception("no se pudo guardar el archivo de %s", sketch_id)
 
 
+def _keep_sketch(result: dict) -> Sketch:
+    """Guarda el boceto para poder mandarlo al robot, y sus imágenes en el archivo."""
+    sketch_id = f"sk_{uuid.uuid4().hex[:10]}"
+    _store_archive(sketch_id, result)
+    sketch = Sketch(
+        id=sketch_id,
+        preview=result["preview"],
+        svg=result["svg"],
+        strokes=result["strokes"],
+        segments=result["segments"],
+        stats=result["stats"],
+    )
+    sketches.put(sketch_id, sketch)
+    return sketch
+
+
 @app.post("/api/sketch")
 async def create_sketch(payload: SketchRequest) -> dict:
     try:
@@ -481,35 +512,32 @@ async def create_sketch(payload: SketchRequest) -> dict:
     # luego ocupa en el papel y el robot casi no tiene que escalarlo.
     payload.params.target_width_mm = _portrait_width_mm()
     try:
-        result = await run_in_threadpool(
-            build_sketch,
-            image,
-            payload.params,
-            payload.traits,
-            payload.style,
-            payload.source,
-            payload.caption,
-            payload.frame_ratio,
-        )
+        if payload.source == "ink":
+            result = await run_in_threadpool(
+                build_sketch,
+                image,
+                payload.params,
+                source=payload.source,
+                caption=payload.caption,
+                frame_ratio=payload.frame_ratio,
+            )
+            results = {DEFAULT_STYLE: result}
+        else:
+            results = await run_in_threadpool(
+                build_photo_sketches, image, payload.params, payload.traits
+            )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=500, detail=f"Error generando el boceto: {exc}") from exc
 
-    sketch_id = f"sk_{uuid.uuid4().hex[:10]}"
-    _store_archive(sketch_id, result)
-    sketches.put(
-        sketch_id,
-        Sketch(
-            id=sketch_id,
-            preview=result["preview"],
-            svg=result["svg"],
-            strokes=result["strokes"],
-            segments=result["segments"],
-            stats=result["stats"],
-        ),
-    )
-    return {"id": sketch_id, "image": result["preview"], **result}
+    ready = {}
+    for style, result in results.items():
+        sketch = _keep_sketch(result)
+        ready[style] = {"id": sketch.id, "image": sketch.preview, **result}
+    first = ready.pop(resolve_style(payload.style), None) or ready.pop(DEFAULT_STYLE)
+    # El otro estilo salió de la misma consulta: la pantalla lo enseña sin pedir nada.
+    return {**first, "others": ready}
 
 
 @app.post("/api/jobs")
@@ -535,20 +563,10 @@ async def create_job(payload: JobRequest) -> dict:
         try:
             params = SketchParams()
             params.target_width_mm = _portrait_width_mm()
-            result = await run_in_threadpool(build_sketch, image, params)
+            results = await run_in_threadpool(build_photo_sketches, image, params)
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(status_code=500, detail=f"Error generando el boceto: {exc}") from exc
-        sketch_id = f"sk_{uuid.uuid4().hex[:10]}"
-        _store_archive(sketch_id, result)
-        sketch = Sketch(
-            id=sketch_id,
-            preview=result["preview"],
-            svg=result["svg"],
-            strokes=result["strokes"],
-            segments=result["segments"],
-            stats=result["stats"],
-        )
-        sketches.put(sketch_id, sketch)
+        sketch = _keep_sketch(results[DEFAULT_STYLE])
 
     trajectory = Trajectory(
         segments=[

@@ -24,10 +24,11 @@ El wizard tiene un solo estado a la vez, sin scroll (`src/hooks/usePhotobooth.ts
 1. `attract` — el robot saluda (`assets/robot/dobotsayinghello.webp`) y aparece COMENZAR.
 2. `camera` → `countdown` → `capture` — visor y cuenta regresiva.
 3. `review` — se muestra la foto. TOMAR OTRA vuelve a la cámara; ME GUSTA sigue.
-4. `style` — retrato, caricatura, anime o cartoon, más profesión y accesorios.
-   Aquí, y solo aquí, se pide el boceto a la IA (`POST /api/sketch`).
+4. `style` — retrato o anime, más profesión y accesorios.
+   Aquí, y solo aquí, se pide el boceto a la IA (`POST /api/sketch`): una sola
+   imagen con los dos estilos.
 5. `reveal` — la foto entra en iris y se transforma en el dibujo.
-6. `confirm` — «¿Listo para ser dibujado?» con TOMAR OTRA a la izquierda y ¡SÍ! a la derecha.
+6. `confirm` — «¿Listo para ser dibujado?»: se cambia entre los dos estilos, con TOMAR OTRA a la izquierda y ¡SÍ! a la derecha.
 7. `drawing` → `thanks` — el robot dibuja y la pantalla avisa de que el dibujo ya está.
 
 En `camera`, `review`, `style` y `confirm` corre un anillo de 3 minutos. Si la

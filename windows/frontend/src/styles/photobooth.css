@@ -1014,6 +1014,34 @@
   background: rgba(255, 255, 255, 0.12);
 }
 
+/* Retrato o Anime, ya dibujados: se cambia sin volver a pedir nada. */
+.booth-style-switch {
+  display: flex;
+  gap: 0.2rem;
+  padding: 0.25rem;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.booth-style-switch button {
+  flex: 1 1 0;
+  min-height: 48px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: rgba(203, 213, 225, 0.75);
+  font: inherit;
+  font-size: 0.95rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.booth-style-switch button.is-on {
+  background: #fff;
+  color: var(--syscom-blue);
+}
+
 /* Escritorio: la foto manda a la izquierda y las opciones viven a la
    derecha, en tarjetas. Nada de apilar el selector debajo de una foto
    gigante: ahí sobra ancho, no alto. */
@@ -1642,9 +1670,13 @@
   }
 
   .booth-actions {
-    flex-direction: row;
+    flex-flow: row wrap;
     align-items: stretch;
     gap: 0.65rem;
+  }
+
+  .booth-style-switch {
+    flex: 1 0 100%;
   }
 
   .booth-choice {
@@ -1920,6 +1952,15 @@
   .booth-actions {
     flex-direction: column;
     gap: 0.4rem;
+  }
+
+  .booth-style-switch {
+    flex: none;
+  }
+
+  .booth-style-switch button {
+    min-height: 36px;
+    font-size: 0.8rem;
   }
 
   .booth-choice {

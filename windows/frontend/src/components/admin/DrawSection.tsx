@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { cancelActiveJob, getJob, pictureOf, postJob, postSketch } from '../../lib/api'
 import type { AdminStatus, SketchResponse } from '../../lib/api'
+import { DEFAULT_STYLE, DRAWING_STYLES } from '../../lib/drawingStyles'
+import type { DrawingStyleId } from '../../lib/drawingStyles'
 import { CompareSlider } from '../CompareSlider'
 
 const ACCEPT = ['image/jpeg', 'image/png', 'image/webp']
@@ -53,6 +55,7 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
   /** Ancho entre alto de la foto: el dibujo con IA que se suba sale en ese mismo marco. */
   const [ratio, setRatio] = useState<number | undefined>(undefined)
   const [results, setResults] = useState<Record<Side, Result>>({ sin: EMPTY, con: EMPTY })
+  const [styleId, setStyleId] = useState<DrawingStyleId>(DEFAULT_STYLE)
   const [drawing, setDrawing] = useState<Side | null>(null)
   const [error, setError] = useState('')
   const [jobId, setJobId] = useState<string | null>(null)
@@ -95,6 +98,12 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
     setResults((current) => ({ ...current, [side]: result }))
   }
 
+  /** El boceto que está en pantalla: con IA hay uno por estilo, de la misma consulta. */
+  function sketchOf(side: Side): SketchResponse | null {
+    const { sketch } = results[side]
+    return (side === 'con' && sketch?.others?.[styleId]) || sketch
+  }
+
   function clearJob() {
     setError('')
     setDrawing(null)
@@ -132,7 +141,7 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
     setResults({ sin: LOADING, con: LOADING })
     const run = async (side: Side) => {
       try {
-        const sketch = await postSketch(image, [], 'retrato', 'photo', false, side === 'con')
+        const sketch = await postSketch(image, { useAi: side === 'con' })
         const ai = sketch.stats.ai
         // Si la IA falla, el servidor devuelve el dibujo de respaldo. Aquí no
         // se enseña como si fuera de la IA: se dice por qué no entró.
@@ -154,14 +163,14 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
     if (!data) return
     put('con', LOADING)
     try {
-      put('con', { ...EMPTY, sketch: await postSketch(data, [], 'retrato', 'ink', false, true, ratio) })
+      put('con', { ...EMPTY, sketch: await postSketch(data, { source: 'ink', frameRatio: ratio }) })
     } catch (reason) {
       put('con', { ...EMPTY, error: messageOf(reason, 'no se pudo preparar el dibujo') })
     }
   }
 
   async function draw(side: Side) {
-    const sketch = results[side].sketch
+    const sketch = sketchOf(side)
     if (!sketch || busy) return
     clearJob()
     setCancelling(false)
@@ -195,11 +204,12 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
   const percent = Math.round(Math.min(1, Math.max(0, progress)) * 100)
 
   const { sin, con } = results
-  const single = sin.sketch ?? con.sketch
+  const ai = sketchOf('con')
+  const single = sin.sketch ?? ai
   const problem = con.error || sin.error
 
   function drawButton(side: Side) {
-    const { sketch } = results[side]
+    const sketch = sketchOf(side)
     if (!sketch) return null
     const estimate = secondsOf(sketch)
     return (
@@ -212,8 +222,8 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
   }
 
   function picture() {
-    if (sin.sketch && con.sketch) {
-      return <CompareSlider key={con.sketch.id} before={pictureOf(sin.sketch)} after={pictureOf(con.sketch)} />
+    if (sin.sketch && ai) {
+      return <CompareSlider before={pictureOf(sin.sketch)} after={pictureOf(ai)} />
     }
     if (single) {
       return <img src={single.image} alt={sin.sketch ? 'Retrato local' : 'Retrato con IA'} draggable={false} />
@@ -291,6 +301,21 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
       </section>
 
       <section className="admin-card admin-draw-stage">
+        {con.sketch?.others && Object.keys(con.sketch.others).length > 0 && (
+          <div className="admin-segment" role="group" aria-label="Estilo del dibujo con IA">
+            {DRAWING_STYLES.map((style) => (
+              <button
+                key={style.id}
+                type="button"
+                className={styleId === style.id ? 'is-on' : undefined}
+                aria-pressed={styleId === style.id}
+                onClick={() => setStyleId(style.id)}
+              >
+                {style.label}
+              </button>
+            ))}
+          </div>
+        )}
         {picture()}
         {preparing && <p className="admin-card-note">Preparando…</p>}
         {!preparing && problem && <p className="admin-empty">{problem}</p>}

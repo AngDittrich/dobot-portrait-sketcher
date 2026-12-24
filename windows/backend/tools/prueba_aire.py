@@ -189,7 +189,7 @@ async def dibujar(args: argparse.Namespace) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--host", default="192.168.1.6")
-    parser.add_argument("--retrato", default="retrato", help="retrato, caricatura, anime o cartoon")
+    parser.add_argument("--retrato", default="retrato", help="retrato o anime")
     parser.add_argument("--rectas", action="store_true", help="como antes, sin arcos")
     parser.add_argument("--preguntar-pose", action="store_true", help="GetPose en cada orden, como antes")
     parser.add_argument("--velocidad", type=int, default=20, help="porcentaje global, de 1 a 100")

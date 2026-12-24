@@ -1128,6 +1128,11 @@
   border-radius: 10px;
 }
 
+.admin-draw-stage .admin-segment {
+  width: fit-content;
+  margin: 0 auto 0.9rem;
+}
+
 .admin-draw-stage .admin-card-note,
 .admin-draw-stage .admin-empty {
   text-align: center;

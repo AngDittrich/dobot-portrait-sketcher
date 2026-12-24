@@ -34,15 +34,7 @@ def test_unknown_ids_are_ignored():
 
 
 def test_prompt_never_asks_for_two_heads_of_headwear():
-    prompt = providers.build_prompt(["bombero", "gorra", "sombrero"], "caricatura")
+    prompt = providers.build_prompt(["bombero", "gorra", "sombrero"])
     assert "firefighter" in prompt
     assert "baseball cap" not in prompt
     assert "wide-brim hat" not in prompt
-
-
-def test_caricature_asks_for_an_exaggerated_but_drawable_paper():
-    prompt = providers.build_prompt(None, "caricatura")
-    assert "caricature" in prompt
-    assert "oversized" in prompt
-    assert "no scenery" in prompt
-    assert "NO hatching" in prompt

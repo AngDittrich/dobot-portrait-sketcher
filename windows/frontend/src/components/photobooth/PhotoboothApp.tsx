@@ -138,7 +138,7 @@ export function PhotoboothApp({ onOpenAdmin }: { onOpenAdmin: () => void }) {
   const heading = HEADINGS[booth.status]
   const hint =
     booth.status === 'confirm' && booth.comparison
-      ? 'Mueve la línea para comparar. El robot dibuja el retrato de IA.'
+      ? 'Elige Retrato o Anime y mueve la línea para comparar. El robot dibuja la versión de IA.'
       : RAIL_HINTS[booth.status]
 
   return (
@@ -253,6 +253,21 @@ export function PhotoboothApp({ onOpenAdmin }: { onOpenAdmin: () => void }) {
                         />
                       )}
 
+                      {booth.status === 'confirm' && booth.readyStyles.length > 1 && (
+                        <div className="booth-style-switch" role="group" aria-label="Estilo del dibujo">
+                          {booth.readyStyles.map((style) => (
+                            <button
+                              key={style.id}
+                              type="button"
+                              className={booth.styleId === style.id ? 'is-on' : undefined}
+                              aria-pressed={booth.styleId === style.id}
+                              onClick={() => booth.chooseStyle(style.id)}
+                            >
+                              {style.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                       {(booth.status === 'review' || booth.status === 'confirm') && (
                         <button
                           type="button"
