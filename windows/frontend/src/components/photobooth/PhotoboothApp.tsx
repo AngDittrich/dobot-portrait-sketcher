@@ -138,7 +138,7 @@ export function PhotoboothApp({ onOpenAdmin }: { onOpenAdmin: () => void }) {
   const heading = HEADINGS[booth.status]
   const hint =
     booth.status === 'confirm' && booth.comparison
-      ? 'Mueve la línea para ver el antes y el después. El robot dibuja el retrato con IA.'
+      ? 'Mueve la línea para comparar. El robot dibuja el retrato de IA.'
       : RAIL_HINTS[booth.status]
 
   return (

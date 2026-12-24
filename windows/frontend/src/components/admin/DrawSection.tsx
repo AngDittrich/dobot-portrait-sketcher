@@ -15,7 +15,7 @@ interface Result {
 
 const EMPTY: Result = { loading: false, sketch: null, error: '' }
 const LOADING: Result = { loading: true, sketch: null, error: '' }
-const TITLES: Record<Side, string> = { sin: 'sin IA', con: 'con IA' }
+const TITLES: Record<Side, string> = { sin: 'Local', con: 'IA' }
 
 function readFile(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -216,7 +216,7 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
       return <CompareSlider key={con.sketch.id} before={pictureOf(sin.sketch)} after={pictureOf(con.sketch)} />
     }
     if (single) {
-      return <img src={single.image} alt={sin.sketch ? 'Retrato sin IA' : 'Retrato con IA'} draggable={false} />
+      return <img src={single.image} alt={sin.sketch ? 'Retrato local' : 'Retrato con IA'} draggable={false} />
     }
     if (image) {
       return (

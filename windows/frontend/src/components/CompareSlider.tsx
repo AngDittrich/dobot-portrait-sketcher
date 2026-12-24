@@ -32,7 +32,7 @@ function placeBefore(before: SketchPicture, after: SketchPicture) {
   }
 }
 
-/** Un solo cuadro con una línea vertical: a la izquierda sin IA, a la derecha con IA. */
+/** Un solo cuadro con una línea vertical: a la izquierda Local (sin IA), a la derecha IA. */
 export function CompareSlider({ before, after }: { before: SketchPicture; after: SketchPicture }) {
   const frame = useRef<HTMLDivElement | null>(null)
   const [split, setSplit] = useState(50)
@@ -61,8 +61,8 @@ export function CompareSlider({ before, after }: { before: SketchPicture; after:
       style={{ '--compare-ratio': after.width / after.height, '--compare-split': `${split}%` } as CSSProperties}
     >
       <div className="compare-titles" aria-hidden="true">
-        <span>Antes, sin IA</span>
-        <span>Después, con IA</span>
+        <span>Local</span>
+        <span>IA</span>
       </div>
       <div
         ref={frame}
@@ -78,13 +78,13 @@ export function CompareSlider({ before, after }: { before: SketchPicture; after:
       >
         <img className="compare-after" src={after.image} alt="Retrato con IA" draggable={false} />
         <div className="compare-before" style={{ height: `${(after.captionTop / after.height) * 100}%` }}>
-          <img src={before.image} alt="Retrato sin IA" draggable={false} style={placeBefore(before, after)} />
+          <img src={before.image} alt="Retrato local" draggable={false} style={placeBefore(before, after)} />
         </div>
         <div
           className="compare-line"
           role="slider"
           tabIndex={0}
-          aria-label="Comparar sin IA y con IA"
+          aria-label="Comparar Local e IA"
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={Math.round(split)}
