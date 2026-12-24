@@ -49,6 +49,8 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
   const aiFileRef = useRef<HTMLInputElement | null>(null)
   const [fileName, setFileName] = useState('')
   const [image, setImage] = useState<string | null>(null)
+  /** Ancho entre alto de la foto. Los dos dibujos se enseñan en ese mismo marco. */
+  const [ratio, setRatio] = useState<number | undefined>(undefined)
   const [results, setResults] = useState<Record<Side, Result>>({ sin: EMPTY, con: EMPTY })
   const [drawing, setDrawing] = useState<Side | null>(null)
   const [error, setError] = useState('')
@@ -151,7 +153,7 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
     if (!data) return
     put('con', LOADING)
     try {
-      put('con', { ...EMPTY, sketch: await postSketch(data, [], 'retrato', 'ink', false) })
+      put('con', { ...EMPTY, sketch: await postSketch(data, [], 'retrato', 'ink', false, true, ratio) })
     } catch (reason) {
       put('con', { ...EMPTY, error: messageOf(reason, 'no se pudo preparar el dibujo') })
     }
@@ -199,7 +201,11 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
         <h3>{TITLES[side]}</h3>
         {sketch ? (
           <>
-            <img src={sketch.image} alt={`Dibujo ${TITLES[side].toLowerCase()}`} />
+            <img
+              src={sketch.image}
+              alt={`Dibujo ${TITLES[side].toLowerCase()}`}
+              style={{ aspectRatio: ratio }}
+            />
             <p className="admin-card-note">
               {`${sketch.strokes.length} trazos`}
               {estimate !== null ? ` · ${Math.round(estimate)} s` : ''}
@@ -280,7 +286,14 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
           <p className="admin-card-note">Cancelado. El lápiz quedó arriba.</p>
         )}
         {error && <p className="admin-empty">{error}</p>}
-        {image && <img className="admin-draw-photo" src={image} alt="Foto elegida" />}
+        {image && (
+          <img
+            className="admin-draw-photo"
+            src={image}
+            alt="Foto elegida"
+            onLoad={({ currentTarget: photo }) => setRatio(photo.naturalWidth / photo.naturalHeight)}
+          />
+        )}
       </section>
 
       {panel('sin')}

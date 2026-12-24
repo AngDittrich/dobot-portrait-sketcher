@@ -15,6 +15,7 @@ import base64
 import logging
 import os
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -31,7 +32,7 @@ from starlette.concurrency import run_in_threadpool  # noqa: E402
 
 from app.imaging import decode_data_url, encode_data_url, fit_max_side  # noqa: E402
 from app import archive as archive_ops  # noqa: E402
-from app.pipeline import providers  # noqa: E402
+from app.pipeline import framing, providers  # noqa: E402
 from app.pipeline import vectorize as vectorize_ops  # noqa: E402
 from app.pipeline.caption import append_caption  # noqa: E402
 from app.pipeline.robot_path import plan_robot_path  # noqa: E402
@@ -111,6 +112,9 @@ app.add_middleware(
 )
 
 renderer = PortraitRenderer(MODELS_DIR)
+# Los modelos de OpenCV no aguantan dos fotos a la vez: la comparación del panel
+# pide dos bocetos juntos y uno fallaba con error 500.
+_renderer_lock = threading.Lock()
 configure_logging()
 robot = robot_from_env()
 try:
@@ -246,6 +250,9 @@ class SketchRequest(BaseModel):
     # y, salvo que se pida con `caption`, sin el rótulo SYSCOM ROBOTICS.
     source: str = Field("photo", pattern="^(photo|ink)$")
     caption: bool = False
+    # Solo con ink: ancho entre alto de la foto de origen. Acerca el dibujo a
+    # cabeza y hombros y lo deja en ese mismo marco.
+    frame_ratio: float | None = Field(None, ge=0.3, le=3.0)
 
 
 class JobRequest(BaseModel):
@@ -260,6 +267,7 @@ def build_sketch(
     style: str | None = None,
     source: str = "photo",
     caption: bool = False,
+    frame_ratio: float | None = None,
 ) -> dict:
     """Foto -> líneas -> trazos -> SVG + trayectoria en mm.
 
@@ -277,8 +285,16 @@ def build_sketch(
     mask = None
     stages: dict = {}
     with_caption = True
+    framed = False
     if source == "ink":
-        mask = vectorize_ops.mask_from_dark(image)
+        drawing = image
+        if frame_ratio:
+            zoomed = framing.zoom_portrait(
+                image, MODELS_DIR / "face_detection_yunet_2023mar.onnx", frame_ratio
+            )
+            if zoomed is not None:
+                drawing, framed = zoomed, True
+        mask = vectorize_ops.mask_from_dark(drawing)
         if int(mask.max()) == 0:
             raise ValueError("la imagen no tiene líneas oscuras")
         ai_meta = {"provider": "tinta", "model": "calco", "seconds": 0}
@@ -294,7 +310,8 @@ def build_sketch(
     portrait: dict = {}
     face_box = None
     if mask is not None:
-        mask, origin = vectorize_ops.trim_to_ink(mask)
+        # Con el encuadre ya hecho, recortar el papel cambiaría el marco.
+        mask, origin = (mask, (0, 0)) if framed else vectorize_ops.trim_to_ink(mask)
         raw_box = (ai_meta or {}).get("face_box")
         if raw_box:
             face_box = (
@@ -318,20 +335,21 @@ def build_sketch(
         portrait_ms = int(float((ai_meta or {}).get("seconds") or 0) * 1000)
         face_detected = source != "ink"
     else:
-        portrait = renderer.render(
-            image,
-            sigma=params.sigma,
-            phi=params.phi,
-            epsilon=params.epsilon,
-            contrast=params.contrast,
-            threshold=params.threshold,
-            bg_threshold=params.bg_threshold,
-            beard_thresh=params.beard_thresh,
-            use_landmarks=params.use_landmarks,
-            use_lineart=params.use_lineart,
-            lineart_strong=params.lineart_strong,
-            lineart_weak=params.lineart_weak,
-        )
+        with _renderer_lock:
+            portrait = renderer.render(
+                image,
+                sigma=params.sigma,
+                phi=params.phi,
+                epsilon=params.epsilon,
+                contrast=params.contrast,
+                threshold=params.threshold,
+                bg_threshold=params.bg_threshold,
+                beard_thresh=params.beard_thresh,
+                use_landmarks=params.use_landmarks,
+                use_lineart=params.use_lineart,
+                lineart_strong=params.lineart_strong,
+                lineart_weak=params.lineart_weak,
+            )
         mask = portrait["mask"]
         crop = portrait["crop"]
         crop_height, crop_width = crop.shape[:2]
@@ -463,6 +481,7 @@ async def create_sketch(payload: SketchRequest) -> dict:
             payload.style,
             payload.source,
             payload.caption,
+            payload.frame_ratio,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
