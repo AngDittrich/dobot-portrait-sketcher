@@ -67,7 +67,7 @@ const RAIL_HINTS: Partial<Record<PhotoboothStatus, string>> = {
   review: 'Si no te gusta, puedes repetirla.',
   style: 'Un estilo, una profesión y un accesorio. Todo es opcional menos el estilo.',
   reveal: 'Esto tarda unos segundos.',
-  confirm: 'Tu retrato está listo. El robot lo pasa al papel.',
+  confirm: 'Desliza para comparar. El robot dibuja la versión que dejes a la vista.',
 }
 
 /**
@@ -136,6 +136,11 @@ export function PhotoboothApp({ onOpenAdmin }: { onOpenAdmin: () => void }) {
   }, [])
 
   const heading = HEADINGS[booth.status]
+  // Sin la IA solo hay un dibujo: no hay versiones que comparar.
+  const hint =
+    booth.status === 'confirm' && !booth.plain
+      ? 'Desliza para ver tu foto. El robot pasa tu retrato al papel.'
+      : RAIL_HINTS[booth.status]
 
   return (
     <div className="booth-shell">
@@ -179,8 +184,8 @@ export function PhotoboothApp({ onOpenAdmin }: { onOpenAdmin: () => void }) {
                       </motion.h1>
                     )}
                   </AnimatePresence>
-                  {RAIL_HINTS[booth.status] && (
-                    <p className="booth-hint">{RAIL_HINTS[booth.status]}</p>
+                  {hint && (
+                    <p className="booth-hint">{hint}</p>
                   )}
                 </div>
                 {booth.idleLeftMs !== null && (
@@ -205,6 +210,9 @@ export function PhotoboothApp({ onOpenAdmin }: { onOpenAdmin: () => void }) {
                     countdown={booth.countdown}
                     photo={booth.photo}
                     sketch={booth.sketch}
+                    plain={booth.plain?.image ?? null}
+                    view={booth.view}
+                    onLook={booth.look}
                     progress={booth.progress}
                     cameraError={cameraError}
                     videoConstraints={videoConstraints}

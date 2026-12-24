@@ -1107,17 +1107,7 @@
 /* ---------- Sección Dibujar ---------- */
 .admin-draw {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 1rem;
-  align-items: start;
-}
-
-.admin-draw-photo {
-  display: block;
-  width: 100%;
-  height: auto;
-  margin-top: 0.8rem;
-  border-radius: 12px;
 }
 
 .admin-draw-file {
@@ -1130,16 +1120,24 @@
   gap: 0.45rem;
 }
 
-.admin-draw-sheet img {
+.admin-draw .swipe-body {
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid var(--hairline-soft);
+  border-radius: var(--radius);
+  padding: 1.15rem 1.25rem;
+  text-align: center;
+}
+
+.admin-draw .swipe-body img {
   display: block;
-  width: 100%;
-  height: auto;
+  max-width: 100%;
+  margin: 0 auto;
   object-fit: contain;
   border-radius: 12px;
   background: #fff;
 }
 
-.admin-draw-sheet .admin-press {
+.admin-draw .swipe-body .admin-press {
   margin-top: 0.8rem;
 }
 
@@ -2265,10 +2263,6 @@
   }
 
   .admin-debug,
-  .admin-draw {
-    grid-template-columns: 1fr;
-  }
-
   .admin-calib {
     grid-template-columns: 1fr;
   }

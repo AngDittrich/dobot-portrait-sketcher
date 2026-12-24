@@ -2,12 +2,13 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { CameraOff } from 'lucide-react'
 import Webcam from 'react-webcam'
 import type { RefObject } from 'react'
-import type { PhotoboothStatus } from '../../hooks/usePhotobooth'
+import type { ConfirmView, PhotoboothStatus } from '../../hooks/usePhotobooth'
 import type { FramingPose } from '../../hooks/useFraming'
 import { CountdownOverlay } from './CountdownOverlay'
 import { FlashOverlay } from './FlashOverlay'
 import { FramingGuide } from './FramingGuide'
 import { ProcessingOverlay } from './ProcessingOverlay'
+import { SwipeCards } from '../SwipeCards'
 
 interface CameraStageProps {
   webcamRef: RefObject<Webcam | null>
@@ -17,6 +18,10 @@ interface CameraStageProps {
   countdown: number
   photo: string | null
   sketch: string | null
+  /** Versión sin IA, si la hay. */
+  plain: string | null
+  view: ConfirmView
+  onLook: (view: ConfirmView) => void
   progress: number
   cameraError: boolean
   /** Constraints negociados (suben una vez si la cámara ofrece más). */
@@ -41,6 +46,9 @@ export function CameraStage({
   countdown,
   photo,
   sketch,
+  plain,
+  view,
+  onLook,
   progress,
   cameraError,
   videoConstraints,
@@ -51,6 +59,12 @@ export function CameraStage({
 }: CameraStageProps) {
   const liveVisible = status === 'camera' || status === 'countdown'
   const showFrame = !cameraError && (status === 'camera' || status === 'countdown' || status === 'capture')
+  const options: { id: ConfirmView; title: string; image: string | null; alt: string }[] = [
+    { id: 'photo', title: 'Tu foto', image: photo, alt: 'Tu foto' },
+    { id: 'plain', title: 'Sin IA', image: plain, alt: 'Tu retrato sin IA' },
+    { id: 'main', title: plain ? 'Con IA' : 'Tu retrato', image: sketch, alt: 'Tu retrato convertido en dibujo a lápiz' },
+  ]
+  const cards = options.filter((option) => option.image !== null)
   const showVideo =
     status === 'camera' ||
     status === 'countdown' ||
@@ -103,14 +117,24 @@ export function CameraStage({
             key="print"
             className="booth-print"
             initial={{ opacity: 0, y: 70, rotate: -9, scale: 0.9 }}
-            animate={{ opacity: 1, y: 0, rotate: -1.6, scale: 1 }}
+            animate={{ opacity: 1, y: 0, rotate: 0, scale: 1 }}
             exit={{ opacity: 0, y: 30, scale: 0.95 }}
             transition={{ type: 'spring', stiffness: 190, damping: 21 }}
           >
-            <div className="booth-print-frame">
-              <img src={sketch} alt="Tu retrato convertido en dibujo a lápiz" draggable={false} />
-              <span className="booth-print-caption">SYSCOM · Robot Dobot</span>
-            </div>
+            <SwipeCards
+              index={cards.findIndex((option) => option.id === view)}
+              onChange={(next) => onLook(cards[next].id)}
+              cards={cards.map((option) => ({
+                id: option.id,
+                title: option.title,
+                content: (
+                  <div className="booth-print-frame">
+                    <img src={option.image ?? ''} alt={option.alt} draggable={false} />
+                    <span className="booth-print-caption">SYSCOM · Robot Dobot</span>
+                  </div>
+                ),
+              }))}
+            />
           </motion.div>
         )}
       </AnimatePresence>

@@ -10,6 +10,7 @@
  */
 
 import { postSketch } from './api'
+import type { SketchResponse } from './api'
 
 /** Ancho máximo de trabajo: suficiente para pantalla y ágil para el blur. */
 const MAX_WIDTH = 1024
@@ -27,6 +28,10 @@ export interface SketchStroke {
 
 /** Lo que necesita la cabina: la imagen y los trazos que la forman. */
 export interface SketchDetail {
+  /** Id en el backend. `null` si se dibujó en el navegador. */
+  id: string | null
+  /** Las líneas las puso la IA, no el método de respaldo. */
+  ai: boolean
   image: string
   strokes: SketchStroke[]
 }
@@ -42,10 +47,30 @@ export async function generateSketchDetail(
 ): Promise<SketchDetail> {
   try {
     const result = await postSketch(photoDataUrl, traits, style)
-    return { image: result.image, strokes: result.strokes ?? [] }
+    return detailOf(result)
   } catch (error) {
     console.warn('El backend no respondió; se usa el sketch local.', error)
-    return { image: await generateSketchLocal(photoDataUrl), strokes: [] }
+    return { image: await generateSketchLocal(photoDataUrl), strokes: [], id: null, ai: false }
+  }
+}
+
+function detailOf(result: SketchResponse): SketchDetail {
+  const provider = result.stats?.ai?.provider
+  return {
+    id: result.id,
+    ai: Boolean(provider) && provider !== 'xdog',
+    image: result.image,
+    strokes: result.strokes ?? [],
+  }
+}
+
+/** La misma foto sin IA, para comparar. `null` si no se pudo: es un extra, no detiene a nadie. */
+export async function generatePlainSketch(photoDataUrl: string): Promise<SketchDetail | null> {
+  try {
+    return detailOf(await postSketch(photoDataUrl, [], undefined, 'photo', false, false))
+  } catch (error) {
+    console.warn('No salió la versión sin IA para comparar.', error)
+    return null
   }
 }
 

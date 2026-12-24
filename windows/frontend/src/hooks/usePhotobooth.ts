@@ -2,7 +2,12 @@ import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import type Webcam from 'react-webcam'
 import { getJob, getLastSketchId, postJob, cancelActiveJob } from '../lib/api'
-import { generateSketchDetail, type SketchDetail, type SketchStroke } from '../lib/sketch'
+import {
+  generatePlainSketch,
+  generateSketchDetail,
+  type SketchDetail,
+  type SketchStroke,
+} from '../lib/sketch'
 import { EMPTY_TRAITS, selectedTraitIds, toggleTrait } from '../lib/traits'
 import type { TraitGroup, TraitSelection } from '../lib/traits'
 import { DEFAULT_STYLE, isDrawingStyle } from '../lib/drawingStyles'
@@ -32,6 +37,9 @@ export type PhotoboothStatus =
   | 'thanks'
   | 'robotError'
 
+/** Lo que se está viendo en confirm. */
+export type ConfirmView = 'photo' | 'plain' | 'main'
+
 export interface ToastData {
   id: number
   kind: 'success' | 'info'
@@ -54,6 +62,10 @@ interface PhotoboothState {
   traits: TraitSelection
   styleId: DrawingStyleId
   sketch: string | null
+  sketchId: string | null
+  /** Versión sin IA para comparar. Solo existe si `sketch` sí la hizo la IA. */
+  plain: SketchDetail | null
+  view: ConfirmView
   /** Trazos del boceto, para ir pintándolos mientras el robot dibuja. */
   strokes: SketchStroke[]
   /** Progreso 0..1 del reveal (iris + transformación a sketch). */
@@ -74,7 +86,8 @@ type Action =
   | { type: 'STYLE'; id: DrawingStyleId }
   | { type: 'CONTINUE' }
   | { type: 'PROGRESS'; value: number }
-  | { type: 'REVEALED'; sketch: string; strokes: SketchStroke[] }
+  | { type: 'REVEALED'; sketch: SketchDetail; plain: SketchDetail | null }
+  | { type: 'VIEW'; view: ConfirmView }
   | { type: 'DRAW' }
   | { type: 'ROBOT_FAILED' }
   | { type: 'THANKS' }
@@ -124,6 +137,9 @@ const initialState: PhotoboothState = {
   traits: EMPTY_TRAITS,
   styleId: DEFAULT_STYLE,
   sketch: null,
+  sketchId: null,
+  plain: null,
+  view: 'main',
   strokes: [],
   progress: 0,
   toast: null,
@@ -158,6 +174,9 @@ function reducer(state: PhotoboothState, action: Action): PhotoboothState {
         traits: EMPTY_TRAITS,
         styleId: DEFAULT_STYLE,
         sketch: null,
+        sketchId: null,
+        plain: null,
+        view: 'main',
         strokes: [],
         progress: 0,
       }
@@ -176,13 +195,32 @@ function reducer(state: PhotoboothState, action: Action): PhotoboothState {
       return { ...state, styleId: action.id }
     case 'CONTINUE':
       if (state.status !== 'style') return state
-      return { ...state, status: 'reveal', sketch: null, strokes: [], progress: 0 }
+      return { ...state, status: 'reveal', sketch: null, sketchId: null, plain: null, strokes: [], progress: 0 }
     case 'PROGRESS':
       return { ...state, progress: action.value }
     case 'REVEALED':
-      return { ...state, status: 'confirm', sketch: action.sketch, strokes: action.strokes, progress: 1 }
+      return {
+        ...state,
+        status: 'confirm',
+        sketch: action.sketch.image,
+        sketchId: action.sketch.id,
+        strokes: action.sketch.strokes,
+        // Sin IA de por medio las dos versiones son la misma.
+        plain: action.sketch.ai ? action.plain : null,
+        view: 'main',
+        progress: 1,
+      }
+    case 'VIEW':
+      if (state.status !== 'confirm') return state
+      return { ...state, view: action.view }
     case 'DRAW':
       if (state.status !== 'confirm' && state.status !== 'robotError') return state
+      // Se dibuja la versión que está a la vista. Desde aquí es "el" boceto:
+      // la hoja en pantalla y un reintento usan el mismo.
+      if (state.status === 'confirm' && state.view === 'plain' && state.plain) {
+        const { image, id, strokes } = state.plain
+        return { ...state, status: 'drawing', sketch: image, sketchId: id, strokes }
+      }
       return { ...state, status: 'drawing' }
     case 'ROBOT_FAILED':
       if (state.status !== 'drawing') return state
@@ -256,20 +294,25 @@ export function usePhotobooth(webcamRef: RefObject<Webcam | null>) {
 
     let cancelled = false
     let sketchResult: SketchDetail | null = null
+    let plainResult: SketchDetail | null = null
     let sketchReady = false
     let progressDone = false
 
     const maybeFinish = () => {
       if (!cancelled && sketchReady && progressDone && sketchResult) {
-        dispatch({ type: 'REVEALED', sketch: sketchResult.image, strokes: sketchResult.strokes })
+        dispatch({ type: 'REVEALED', sketch: sketchResult, plain: plainResult })
       }
     }
 
     // La IA corre aquí, ya con la foto aceptada y los rasgos. Si el backend
     // no está, generateSketchDetail dibuja en local (sin trazos).
-    generateSketchDetail(state.photo, selectedTraitIds(state.traits), state.styleId)
-      .then((sketch) => {
+    Promise.all([
+      generateSketchDetail(state.photo, selectedTraitIds(state.traits), state.styleId),
+      generatePlainSketch(state.photo),
+    ])
+      .then(([sketch, plain]) => {
         sketchResult = sketch
+        plainResult = plain
         sketchReady = true
         maybeFinish()
       })
@@ -368,9 +411,9 @@ export function usePhotobooth(webcamRef: RefObject<Webcam | null>) {
   }, [state.toast])
 
   /** Manda el boceto aprobado al backend y sigue el progreso del dibujo. */
-  const startRobotJob = useCallback(async () => {
+  const startRobotJob = useCallback(async (sketchId: string | null) => {
     try {
-      const job = await postJob(getLastSketchId())
+      const job = await postJob(sketchId ?? getLastSketchId())
       console.info(`[robot] ${job.job_id} enviado (boceto ${job.sketch_id})`)
       setRobotJob({
         jobId: job.job_id,
@@ -448,6 +491,7 @@ export function usePhotobooth(webcamRef: RefObject<Webcam | null>) {
   /** Sale de la cuenta si la persona se salió de la silueta. */
   const release = useCallback(() => dispatch({ type: 'RELEASE' }), [])
 
+  const { view, plain, sketchId } = state
   const accept = useCallback(() => {
     // Progreso 0 antes del POST: si el trabajo aún no existe, la hoja no se
     // dibuja sola en 14 s y luego se niega a volver atrás.
@@ -459,8 +503,8 @@ export function usePhotobooth(webcamRef: RefObject<Webcam | null>) {
       error: null,
     })
     dispatch({ type: 'DRAW' })
-    void startRobotJob()
-  }, [startRobotJob])
+    void startRobotJob(view === 'plain' && plain ? plain.id : sketchId)
+  }, [startRobotJob, view, plain, sketchId])
 
   /** Desde robotError: vuelve a mandar el mismo boceto. */
   const retryRobot = useCallback(() => {
@@ -473,8 +517,8 @@ export function usePhotobooth(webcamRef: RefObject<Webcam | null>) {
       error: null,
     })
     dispatch({ type: 'DRAW' })
-    void startRobotJob()
-  }, [startRobotJob, stopRobotPolling])
+    void startRobotJob(sketchId)
+  }, [startRobotJob, stopRobotPolling, sketchId])
 
   const home = useCallback(() => {
     stopRobotPolling()
@@ -514,6 +558,15 @@ export function usePhotobooth(webcamRef: RefObject<Webcam | null>) {
 
   const resetIdle = useCallback(() => setIdleBump((value) => value + 1), [])
 
+  /** Cambia la tarjeta de confirm. Deslizar cuenta como actividad. */
+  const look = useCallback(
+    (next: ConfirmView) => {
+      dispatch({ type: 'VIEW', view: next })
+      resetIdle()
+    },
+    [resetIdle],
+  )
+
   const dismissToast = useCallback(() => {
     dispatch({ type: 'DISMISS_TOAST', id: state.toast?.id ?? -1 })
   }, [state.toast])
@@ -535,6 +588,7 @@ export function usePhotobooth(webcamRef: RefObject<Webcam | null>) {
     toggleTrait,
     chooseStyle,
     proceed,
+    look,
     resetIdle,
     dismissToast,
   }

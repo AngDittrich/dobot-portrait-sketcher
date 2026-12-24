@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { cancelActiveJob, getJob, postJob, postSketch } from '../../lib/api'
 import type { AdminStatus, SketchResponse } from '../../lib/api'
+import { SwipeCards } from '../SwipeCards'
 
 const ACCEPT = ['image/jpeg', 'image/png', 'image/webp']
 
@@ -15,6 +16,8 @@ interface Result {
 const EMPTY: Result = { loading: false, sketch: null, error: '' }
 const LOADING: Result = { loading: true, sketch: null, error: '' }
 const TITLES: Record<Side, string> = { sin: 'Sin IA', con: 'Con IA' }
+/** Orden de las tarjetas: foto, sin IA, con IA. */
+const CARD_OF: Record<Side, number> = { sin: 1, con: 2 }
 
 function readFile(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -53,6 +56,7 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
   const [ratio, setRatio] = useState<number | undefined>(undefined)
   const [results, setResults] = useState<Record<Side, Result>>({ sin: EMPTY, con: EMPTY })
   const [drawing, setDrawing] = useState<Side | null>(null)
+  const [card, setCard] = useState(0)
   const [error, setError] = useState('')
   const [jobId, setJobId] = useState<string | null>(null)
   const [progress, setProgress] = useState(0)
@@ -122,6 +126,7 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
     if (!data) return
     setFileName(file?.name ?? '')
     setImage(data)
+    setCard(0)
     setResults({ sin: EMPTY, con: EMPTY })
   }
 
@@ -129,6 +134,7 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
     if (!image || preparing) return
     clearJob()
     setResults({ sin: LOADING, con: LOADING })
+    setCard(CARD_OF.sin)
     const run = async (side: Side) => {
       try {
         const sketch = await postSketch(image, [], 'retrato', 'photo', false, side === 'con')
@@ -152,6 +158,7 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
     const data = await load(file)
     if (!data) return
     put('con', LOADING)
+    setCard(CARD_OF.con)
     try {
       put('con', { ...EMPTY, sketch: await postSketch(data, [], 'retrato', 'ink', false, true, ratio) })
     } catch (reason) {
@@ -193,18 +200,20 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
 
   const percent = Math.round(Math.min(1, Math.max(0, progress)) * 100)
 
+  const frame = ratio ? { aspectRatio: ratio, width: `min(100%, calc(46vh * ${ratio}))` } : undefined
+
   function panel(side: Side) {
     const { loading, sketch, error: problem } = results[side]
     const estimate = sketch ? secondsOf(sketch) : null
     return (
-      <section className="admin-card admin-draw-sheet">
-        <h3>{TITLES[side]}</h3>
+      <>
         {sketch ? (
           <>
             <img
               src={sketch.image}
               alt={`Dibujo ${TITLES[side].toLowerCase()}`}
-              style={{ aspectRatio: ratio }}
+              draggable={false}
+              style={frame}
             />
             <p className="admin-card-note">
               {`${sketch.strokes.length} trazos`}
@@ -224,14 +233,13 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
             Subir dibujo hecho con IA
           </button>
         )}
-      </section>
+      </>
     )
   }
 
   return (
     <div className="admin-section admin-draw">
       <section className="admin-card">
-        <h3>Foto</h3>
         <input
           ref={fileRef}
           className="admin-draw-file"
@@ -286,18 +294,31 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
           <p className="admin-card-note">Cancelado. El lápiz quedó arriba.</p>
         )}
         {error && <p className="admin-empty">{error}</p>}
-        {image && (
-          <img
-            className="admin-draw-photo"
-            src={image}
-            alt="Foto elegida"
-            onLoad={({ currentTarget: photo }) => setRatio(photo.naturalWidth / photo.naturalHeight)}
-          />
-        )}
       </section>
 
-      {panel('sin')}
-      {panel('con')}
+      <SwipeCards
+        index={card}
+        onChange={setCard}
+        cards={[
+          {
+            id: 'foto',
+            title: 'Foto',
+            content: image ? (
+              <img
+                src={image}
+                alt="Foto elegida"
+                draggable={false}
+                style={frame}
+                onLoad={({ currentTarget: photo }) => setRatio(photo.naturalWidth / photo.naturalHeight)}
+              />
+            ) : (
+              <p className="admin-empty">Elige una foto para empezar.</p>
+            ),
+          },
+          { id: 'sin', title: TITLES.sin, content: panel('sin') },
+          { id: 'con', title: TITLES.con, content: panel('con') },
+        ]}
+      />
     </div>
   )
 }

@@ -1286,7 +1286,38 @@
 }
 
 .booth-stage.is-confirm .booth-print {
-  padding-bottom: 10%;
+  display: block;
+  padding: 1.4rem 0;
+}
+
+.booth-print .swipe {
+  --swipe-card: 52%;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.booth-print .swipe-view {
+  flex: 1;
+  min-height: 0;
+}
+
+.booth-print .swipe-track,
+.booth-print .swipe-slide,
+.booth-print .swipe-body {
+  height: 100%;
+}
+
+.booth-print .swipe-body {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  place-items: center;
+}
+
+@media (orientation: portrait) {
+  .booth-print .swipe {
+    --swipe-card: 80%;
+  }
 }
 
 /* ---------- Escena de dibujo: hoja en papel ---------- */
