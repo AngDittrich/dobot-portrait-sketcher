@@ -65,7 +65,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 /** Foto (data URL) y rasgos elegidos -> boceto en el servidor.
 
- * `source: 'ink'` calca lo oscuro, sin modelo y sin el rótulo.
+ * `source: 'ink'` calca lo oscuro, sin modelo. Lleva el rótulo, como un retrato.
  * `remember: false` no pisa el boceto que la cabina está por mandar.
  * `useAi: false` usa el método sin IA aunque haya clave.
  */
@@ -79,7 +79,7 @@ export async function postSketch(
 ): Promise<SketchResponse> {
   const data = await request<SketchResponse>('/api/sketch', {
     method: 'POST',
-    body: JSON.stringify({ image, traits, style, source, params: { use_ai: useAi } }),
+    body: JSON.stringify({ image, traits, style, source, caption: true, params: { use_ai: useAi } }),
   })
   if (remember) lastSketchId = data.id
   return data

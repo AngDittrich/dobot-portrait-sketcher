@@ -243,8 +243,9 @@ class SketchRequest(BaseModel):
     # retrato, caricatura, anime o cartoon. Otro valor cae en caricatura.
     style: str = DEFAULT_STYLE
     # photo: la misma ruta que un visitante. ink: calca lo oscuro, sin modelo
-    # y sin el rótulo SYSCOM ROBOTICS.
+    # y, salvo que se pida con `caption`, sin el rótulo SYSCOM ROBOTICS.
     source: str = Field("photo", pattern="^(photo|ink)$")
+    caption: bool = False
 
 
 class JobRequest(BaseModel):
@@ -258,6 +259,7 @@ def build_sketch(
     traits: list[str] | None = None,
     style: str | None = None,
     source: str = "photo",
+    caption: bool = False,
 ) -> dict:
     """Foto -> líneas -> trazos -> SVG + trayectoria en mm.
 
@@ -267,7 +269,7 @@ def build_sketch(
     visitante.
 
     `source="ink"` no llama al modelo: lo oscuro de la imagen ya es la tinta,
-    y no se le agrega el rótulo.
+    y solo lleva el rótulo si se pide con `caption`. Una foto lo lleva siempre.
     """
     if source not in {"photo", "ink"}:
         raise ValueError("source tiene que ser photo o ink")
@@ -280,7 +282,7 @@ def build_sketch(
         if int(mask.max()) == 0:
             raise ValueError("la imagen no tiene líneas oscuras")
         ai_meta = {"provider": "tinta", "model": "calco", "seconds": 0}
-        with_caption = False
+        with_caption = caption
     elif params.use_ai:
         try:
             mask, ai_meta, stages = providers.generate_mask(
@@ -460,6 +462,7 @@ async def create_sketch(payload: SketchRequest) -> dict:
             payload.traits,
             payload.style,
             payload.source,
+            payload.caption,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

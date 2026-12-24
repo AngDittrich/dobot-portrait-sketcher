@@ -1130,14 +1130,6 @@
   gap: 0.45rem;
 }
 
-.admin-draw-sheet {
-  background: #f4f1ea;
-}
-
-.admin-draw-sheet h3 {
-  color: rgba(30, 41, 59, 0.55);
-}
-
 .admin-draw-sheet img {
   display: block;
   width: 100%;
@@ -1146,19 +1138,8 @@
   background: #fff;
 }
 
-.admin-draw-sheet .admin-card-note,
-.admin-draw-sheet .admin-empty {
-  color: rgba(30, 41, 59, 0.55);
-}
-
 .admin-draw-sheet .admin-press {
   margin-top: 0.8rem;
-  border-color: rgba(30, 41, 59, 0.25);
-  color: rgba(30, 41, 59, 0.88);
-}
-
-.admin-draw-sheet .admin-press:hover:not(:disabled) {
-  background: rgba(30, 41, 59, 0.08);
 }
 
 .admin-draw .admin-progress {
