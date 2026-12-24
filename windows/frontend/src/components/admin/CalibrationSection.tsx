@@ -3,6 +3,7 @@ import { Crosshair, Loader2, LocateFixed, Move, Navigation, PenLine, RectangleHo
 import type { AdminSheet, AdminStatus, Calibration, CornerPose, SpotId } from '../../lib/api'
 import type { AdminActions } from '../../hooks/useAdminActions'
 import { ReachMap } from './ReachMap'
+import { StackCard } from './StackCard'
 import { emptyXyz, num, readXyz, settingsFrom, sheetOf, useBoothForm, xyzOf } from './boothDraft'
 import type { CornerKey, Xyz } from './boothDraft'
 
@@ -597,6 +598,7 @@ export function CalibrationSection({
           </button>
         </div>
       </form>
+      <StackCard status={status} actions={actions} />
     </div>
   )
 }

@@ -108,6 +108,9 @@ export interface AdminStatus {
   frame?: Partial<BoothSettings>
   calibration?: Calibration | null
   sheets?: AdminSheet[]
+  /** Hojas que quedan. `null` si no se lleva la cuenta. */
+  stack?: PaperStack | null
+  stack_error?: string
   /** Ángulo en el que la muñeca se queda siempre (-50). */
   j4_fixed?: number | null
   /** Cómo se calcula R: "j1+j4" (lo normal en el MG400) o "j4". */
@@ -119,6 +122,23 @@ export interface AdminStatus {
   /** Bits de salidas del controlador (feedback 30004): bit i-1 = DOi. */
   do_bits?: number | null
 }
+
+export interface PaperStack {
+  /** Hojas que había al enseñar las esquinas. */
+  taught: number
+  left: number
+  sheet_mm: number
+  /** Cuánto bajó el papel desde entonces. Negativo si hay más hojas. */
+  drop_mm: number
+  low: boolean
+}
+
+export type StackCommand =
+  | { action: 'start'; sheets: number; height_mm: number }
+  | { action: 'refill'; sheets: number }
+  | { action: 'adjust'; delta: number }
+  | { action: 'measure' }
+  | { action: 'off' }
 
 export interface AdminSheet {
   id: string
@@ -234,6 +254,15 @@ export function saveAdminBooth(token: string, booth: BoothSettings): Promise<Boo
     method: 'POST',
     headers: adminHeaders(token),
     body: JSON.stringify(booth),
+  })
+}
+
+/** Registra, recarga o corrige la pila de hojas. */
+export function adminStack(token: string, command: StackCommand): Promise<{ stack: PaperStack | null }> {
+  return request('/api/admin/stack', {
+    method: 'POST',
+    headers: adminHeaders(token),
+    body: JSON.stringify(command),
   })
 }
 

@@ -6,6 +6,7 @@ import {
   adminCommand,
   adminGoto,
   adminPose,
+  adminStack,
   adminTestDraw,
   cancelActiveJob,
   saveAdminBooth,
@@ -18,6 +19,7 @@ import type {
   Corners,
   RobotPose,
   SpotId,
+  StackCommand,
 } from '../lib/api'
 
 /**
@@ -238,6 +240,20 @@ export function useAdminActions(token: string, options: AdminActionsOptions) {
     [token, onNotice, fail],
   )
 
+  /** Pila de hojas: registrar, recargar, corregir o medir. */
+  const stack = useCallback(
+    async (command: StackCommand, done: string): Promise<void> => {
+      try {
+        await adminStack(token, command)
+        onNotice(done)
+      } catch (error) {
+        fail(error, 'no se pudo cambiar la pila')
+        throw error
+      }
+    },
+    [token, onNotice, fail],
+  )
+
   /** Guarda la cabina (conexión, hoja, esquinas…). */
   const saveBooth = useCallback(
     async (booth: BoothSettings): Promise<void> => {
@@ -298,6 +314,7 @@ export function useAdminActions(token: string, options: AdminActionsOptions) {
     markSheet,
     tracePerimeter,
     drawTest,
+    stack,
     saveBooth,
     readPose,
     teachCorner,
