@@ -47,11 +47,10 @@ export type StyleSketches = Partial<Record<DrawingStyleId, SketchDetail>>
  */
 export async function generateStyleSketches(
   photoDataUrl: string,
-  traits: string[],
   style: DrawingStyleId,
 ): Promise<StyleSketches> {
   try {
-    const { others, ...first } = await postSketch(photoDataUrl, { traits, style })
+    const { others, ...first } = await postSketch(photoDataUrl, { style })
     const sketches: StyleSketches = { [style]: detailOf(first) }
     for (const [id, sketch] of Object.entries(others ?? {})) {
       sketches[id as DrawingStyleId] = detailOf(sketch)

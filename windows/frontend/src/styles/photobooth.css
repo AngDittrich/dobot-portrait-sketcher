@@ -694,7 +694,7 @@
   margin-top: 0.35rem;
 }
 
-/* ---------- Elige tu dibujo: foto grande + carrusel con pestañas ---------- */
+/* ---------- Elige tu dibujo: retrato grande y dos estilos ---------- */
 .booth-style {
   width: min(100%, 1120px);
   height: 100%;
@@ -705,8 +705,8 @@
   gap: 0.6rem;
 }
 
-/* La foto manda: tarjeta vertical que se lleva todo el alto sobrante. */
-.booth-style-photo-card {
+/* El retrato manda: tarjeta vertical que se lleva todo el alto sobrante. */
+.booth-style-card {
   position: relative;
   min-height: 0;
   min-width: 0;
@@ -717,115 +717,20 @@
   overflow: hidden;
 }
 
-.booth-style-photo {
-  display: block;
-  height: 100%;
-  width: auto;
-  max-width: 100%;
-  aspect-ratio: 3 / 4;
-  object-fit: cover;
-  object-position: 50% 32%;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-lg);
-}
-
-/* Panel de elección: el carrusel arriba, las pestañas al pie. */
+/* Los dos estilos, lado a lado. */
 .booth-style-panel {
-  flex: 0 0 auto;
   display: flex;
-  flex-direction: column;
+  justify-content: center;
   gap: 0.5rem;
-  padding: 0.55rem 0.6rem 0.35rem;
+  padding: 0.55rem 0.6rem;
   border: 1px solid var(--hairline);
   border-radius: var(--radius-lg);
   background: rgba(9, 31, 62, 0.6);
 }
 
-.booth-style-groups {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  min-height: 0;
-}
-
-.booth-style-group {
-  display: none;
-  flex-direction: column;
-  gap: 0.45rem;
-  min-width: 0;
-}
-
-.booth-style-group.is-active {
-  display: flex;
-}
-
-.booth-style-group-title {
-  display: none;
-  margin: 0;
-  color: rgba(226, 232, 240, 0.58);
-  font-size: 0.68rem;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-}
-
-.booth-style.is-collapsed {
-  grid-template-rows: minmax(0, 1fr);
-}
-
-.booth-style.is-collapsed .booth-style-panel {
-  display: none;
-}
-
-/* Cerrar el menú para mirar la foto completa. */
-.booth-style-toggle {
-  position: absolute;
-  top: 0.5rem;
-  right: 0.5rem;
-  z-index: 2;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  min-height: 34px;
-  padding: 0 0.6rem;
-  border: 1px solid rgba(255, 255, 255, 0.26);
-  border-radius: var(--radius-sm);
-  background: rgba(9, 31, 62, 0.74);
-  color: #e8eef7;
-  font: inherit;
-  font-size: 0.68rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  cursor: pointer;
-  transition:
-    background 0.15s ease,
-    border-color 0.15s ease;
-}
-
-.booth-style-toggle:hover {
-  background: rgba(26, 58, 107, 0.95);
-  border-color: rgba(255, 255, 255, 0.42);
-}
-
-.booth-style-track {
-  display: flex;
-  justify-content: safe center;
-  gap: 0.5rem;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scroll-snap-type: x proximity;
-  scrollbar-width: none;
-}
-
-.booth-style-track::-webkit-scrollbar {
-  display: none;
-}
-
 .booth-style-tile {
   flex: 1 0 104px;
   max-width: 132px;
-  scroll-snap-align: start;
   display: flex;
   flex-direction: column;
   gap: 0.3rem;
@@ -857,23 +762,10 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
+  /* Desde arriba, para no enseñar medio rótulo. */
+  object-position: top;
   display: block;
   background: #fff;
-}
-
-.booth-style-tile-art svg {
-  width: 2.1rem;
-  height: 2.1rem;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.7;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.booth-style-tile-art svg circle {
-  fill: currentColor;
-  stroke: none;
 }
 
 .booth-style-tile-label {
@@ -897,80 +789,14 @@
   background: rgba(9, 31, 62, 0.07);
 }
 
-.booth-style-tile:disabled {
-  opacity: 0.28;
-  cursor: default;
-}
-
-/* Pestañas: texto con fondo, no pastilla. La X vive aquí, en la tarjeta. */
-.booth-style-footer {
-  display: flex;
-  align-items: stretch;
-  gap: 0.35rem;
-  border-top: 1px solid var(--hairline-soft);
-  padding-top: 0.25rem;
-}
-
-.booth-style-tabs {
-  flex: 1 1 auto;
-  display: flex;
-  gap: 0.2rem;
-  min-width: 0;
-}
-
-.booth-style-close {
-  flex: 0 0 auto;
-  width: 40px;
-  display: grid;
-  place-items: center;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: rgba(203, 213, 225, 0.7);
-  cursor: pointer;
-  transition:
-    color 0.15s ease,
-    background 0.15s ease;
-}
-
-.booth-style-close:hover {
-  color: #fff;
-  background: rgba(255, 255, 255, 0.1);
-}
-
-.booth-style-tabs button {
-  flex: 1 1 0;
-  min-width: 0;
-  min-height: 40px;
-  padding: 0.35rem 0.3rem;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: rgba(203, 213, 225, 0.62);
-  font: inherit;
-  font-size: 0.7rem;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  cursor: pointer;
-  transition:
-    color 0.15s ease,
-    background 0.15s ease;
-}
-
-.booth-style-tabs button:hover {
-  color: #fff;
-  background: rgba(255, 255, 255, 0.05);
-}
-
-.booth-style-tabs button.is-on {
-  color: #fff;
-  background: rgba(255, 255, 255, 0.12);
-}
-
-/* El retrato ya hecho: hoja completa, sin recortarla como a la foto. */
-.booth-style-photo--drawing,
-.booth-flow:has(.booth-style) .booth-style-photo--drawing {
+/* Hoja completa, sin recortarla. */
+.booth-style-drawing {
+  display: block;
+  height: 100%;
+  width: auto;
+  max-width: 100%;
+  aspect-ratio: 3 / 4;
+  border-radius: var(--radius-lg);
   padding: 0.75rem;
   background: #fff;
   object-fit: contain;
@@ -986,9 +812,8 @@
   color: #000;
 }
 
-/* Escritorio: la foto manda a la izquierda y las opciones viven a la
-   derecha, en tarjetas. Nada de apilar el selector debajo de una foto
-   gigante: ahí sobra ancho, no alto. */
+/* Escritorio: el retrato manda a la izquierda y los estilos van a la
+   derecha: ahí sobra ancho, no alto. */
 @media (min-width: 1024px) {
   .booth-flow:has(.booth-style) {
     grid-template-columns: minmax(0, 1.28fr) minmax(360px, 0.92fr);
@@ -1005,40 +830,20 @@
     display: contents;
   }
 
-  .booth-flow:has(.booth-style) .booth-style-photo-card {
+  .booth-flow:has(.booth-style) .booth-style-card {
     grid-area: photo;
     align-self: stretch;
     min-height: 0;
   }
 
-  .booth-flow:has(.booth-style) .booth-style-photo {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    aspect-ratio: auto;
-    object-position: 50% 30%;
-    border-radius: var(--radius-lg);
-  }
-
   .booth-flow:has(.booth-style) .booth-style-panel {
     grid-area: panel;
-    align-self: stretch;
-    min-height: 0;
-    overflow-y: auto;
+    align-self: start;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.75rem;
     padding: 0.85rem;
     background: rgba(9, 31, 62, 0.78);
-    scrollbar-width: thin;
-    scrollbar-color: rgba(148, 163, 184, 0.45) transparent;
-  }
-
-  .booth-flow:has(.booth-style) .booth-style-panel::-webkit-scrollbar {
-    width: 6px;
-  }
-
-  .booth-flow:has(.booth-style) .booth-style-panel::-webkit-scrollbar-thumb {
-    border-radius: 999px;
-    background: rgba(148, 163, 184, 0.45);
   }
 
   .booth-flow:has(.booth-style) .booth-actions {
@@ -1046,41 +851,16 @@
     align-self: end;
   }
 
-  .booth-flow:has(.booth-style) .booth-style-groups {
-    gap: 0.55rem;
-  }
-
-  .booth-flow:has(.booth-style) .booth-style-group {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 0.55rem;
-    padding: 0.7rem;
-    border: 1px solid var(--hairline);
-    border-radius: var(--radius-sm);
-    background: rgba(255, 255, 255, 0.025);
-  }
-
-  .booth-flow:has(.booth-style) .booth-style-group-title {
-    display: block;
-  }
-
-  .booth-flow:has(.booth-style) .booth-style-track {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 0.5rem;
-    overflow: visible;
-  }
-
   .booth-flow:has(.booth-style) .booth-style-tile {
-    flex: none;
     max-width: none;
-    min-width: 0;
+    font-size: 0.9rem;
   }
 
-  .booth-flow:has(.booth-style) .booth-style-footer,
-  .booth-flow:has(.booth-style) .booth-style-toggle {
-    display: none;
+  .booth-flow:has(.booth-style) .booth-style-drawing {
+    width: 100%;
+    aspect-ratio: auto;
+    min-height: 0;
+    max-height: 100%;
   }
 }
 
@@ -1657,32 +1437,6 @@
     height: min(52vh, 440px);
   }
 
-  /* La foto y las opciones se reparten el alto: el selector deja de ser
-     una franja diminuta al pie de una foto enorme. */
-  .booth-style {
-    grid-template-rows: minmax(0, 1.08fr) minmax(0, 0.92fr);
-  }
-
-  .booth-style-panel {
-    align-self: stretch;
-    min-height: 0;
-    overflow: hidden;
-  }
-
-  .booth-style-groups {
-    flex: 1;
-    min-height: 0;
-  }
-
-  .booth-style-group {
-    flex: 1;
-    min-height: 0;
-  }
-
-  .booth-style-track {
-    align-items: stretch;
-  }
-
   /* El titular del paso nunca se recorta: una vez había desaparecido. */
   .booth-heading {
     min-height: 3.35rem;
@@ -1820,14 +1574,7 @@
   }
 
   .booth-style-tile {
-    flex: 1 0 76px;
-    max-width: 92px;
-    font-size: 0.68rem;
-  }
-
-  .booth-style-tile-art svg {
-    width: 1.75rem;
-    height: 1.75rem;
+    max-width: 110px;
   }
 
   .idle-ring {
@@ -2060,7 +1807,7 @@
 
 .booth-stage.is-camera::after,
 .booth-stage.is-review::after,
-.booth-style-photo-card::after,
+.booth-style-card::after,
 .booth-sheet::after,
 .booth-scene--thanks::after,
 .booth-scene--error::after {
@@ -2093,7 +1840,7 @@
   animation-duration: 6.4s;
 }
 
-.booth-style-photo-card::after {
+.booth-style-card::after {
   animation-duration: 7.6s;
   animation-delay: -1.8s;
 }
@@ -2120,7 +1867,7 @@
 }
 
 .booth-stage.is-review::before,
-.booth-style-photo-card::before,
+.booth-style-card::before,
 .booth-scene--thanks::before,
 .booth-scene--error::before {
   content: '';
@@ -2141,10 +1888,6 @@
   animation: boothSheetEdgePulse 3.8s ease-in-out infinite;
 }
 
-.booth-style-group.is-active {
-  animation: boothTechRise 0.3s ease both;
-}
-
 .booth-scene--error .booth-robot {
   animation: boothErrorBob 4.4s ease-in-out infinite;
 }
@@ -2160,7 +1903,7 @@
 @media (prefers-reduced-motion: reduce) {
   .booth-stage.is-camera::after,
   .booth-stage.is-review::after,
-  .booth-style-photo-card::after,
+  .booth-style-card::after,
   .booth-sheet::after,
   .booth-scene--thanks::after,
   .booth-scene--error::after {
@@ -2169,7 +1912,7 @@
   }
 
   .booth-stage.is-review::before,
-  .booth-style-photo-card::before,
+  .booth-style-card::before,
   .booth-scene--thanks::before,
   .booth-scene--error::before {
     animation: none;
@@ -2177,7 +1920,6 @@
   }
 
   .booth-sheet-edge,
-  .booth-style-group.is-active,
   .booth-scene--error .booth-robot,
   .booth-stage.is-camera .booth-corner,
   .admin-top.is-ready .admin-top-light {
@@ -2189,18 +1931,4 @@
    Antes la fila sobrante se estiraba y dejaba un bloque oscuro vacío bajo
    ESTILO. La foto absorbe ese alto en vez de regalarlo a un hueco. */
 @media (orientation: portrait) and (max-width: 1100px) {
-  .booth-style {
-    grid-template-rows: minmax(0, 1fr) auto;
-  }
-
-  .booth-style-panel {
-    align-self: start;
-    height: auto;
-    overflow: hidden;
-  }
-
-  .booth-style-groups,
-  .booth-style-group {
-    flex: 0 0 auto;
-  }
 }

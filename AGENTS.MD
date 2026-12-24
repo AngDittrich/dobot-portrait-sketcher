@@ -92,10 +92,9 @@ Wizard de una sola pantalla, sin scroll. Estados en `src/hooks/usePhotobooth.ts`
 1. `attract` — el robot saluda (`assets/robot/dobotsayinghello.webp`) y el botón COMENZAR.
 2. `camera` → `countdown` → `capture` — visor y cuenta regresiva.
 3. `review` — se muestra la foto. TOMAR OTRA vuelve a `camera`. ME GUSTA sigue. Todavía no se llama a la IA.
-4. `style` — estilo de dibujo (retrato o anime; retrato viene marcado), más Profesión y Accesorios, un id por grupo. VER MI DIBUJO es el único momento de `POST /api/sketch`. La IA entrega los dos estilos en una sola imagen, que se corta en dos (`split_pair`).
-5. `reveal` — la foto entra en iris y se transforma a sketch.
-6. `style` otra vez — en lugar de la foto se ve el retrato ya hecho. Se cambia entre retrato y anime sin otra consulta; cambiar un rasgo pide otra. TOMAR OTRA (vuelve a `camera`) y ¡SÍ!.
-7. `drawing` (3 s, `assets/robot/dobotidlemarker.webp`) → `thanks` (`assets/robot/dobot-giving-drawing-2-person.webp`): "LISTO. TOMA TU DIBUJO." y "SYSCOM agradece tu visita." Vuelve solo a `attract`.
+4. `reveal` — la foto entra en iris y se transforma a sketch. ME GUSTA es el único momento de `POST /api/sketch`: la IA entrega retrato y anime en una sola imagen, que se corta en dos (`split_pair`).
+5. `style` — el retrato ya hecho, en grande. Se cambia entre retrato y anime sin otra consulta. TOMAR OTRA (vuelve a `camera`) y ¡SÍ!. Profesión y accesorios siguen en el backend (`traits`), pero la cabina ya no los ofrece.
+6. `drawing` (3 s, `assets/robot/dobotidlemarker.webp`) → `thanks` (`assets/robot/dobot-giving-drawing-2-person.webp`): "LISTO. TOMA TU DIBUJO." y "SYSCOM agradece tu visita." Vuelve solo a `attract`.
    - Con trabajo del robot, `drawing` espera a que termine. Si termina en error va a `robotError` (`assets/robot/dobot-robot-error.webp`, "EL ROBOT SE DETUVO", botones INICIO y REINTENTAR), que no vuelve solo a `attract`. El detalle sale en la consola del navegador y en la de uvicorn (logger `robot`).
    - El botón Admin de la barra abre un PIN de 4 dígitos (por defecto 2026) y el panel de depuración del MG400. No mueve el brazo mientras hay un dibujo.
 

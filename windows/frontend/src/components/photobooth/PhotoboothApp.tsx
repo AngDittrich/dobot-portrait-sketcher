@@ -43,7 +43,7 @@ const STATUS_MESSAGES: Record<PhotoboothStatus, string> = {
   countdown: 'Cuenta regresiva en curso.',
   capture: 'Foto capturada.',
   review: 'Foto lista. Elige TOMAR OTRA o ME GUSTA.',
-  style: 'Elige un estilo, y si quieres una profesión o un accesorio.',
+  style: 'Tu retrato está listo. Elige Retrato o Anime, y luego TOMAR OTRA o SÍ.',
   reveal: 'Convirtiendo tu foto en un dibujo.',
   drawing: 'El robot está dibujando tu imagen ahora.',
   thanks: 'Listo. Toma tu dibujo. SYSCOM agradece tu visita.',
@@ -63,7 +63,7 @@ const RAIL_HINTS: Partial<Record<PhotoboothStatus, string>> = {
   countdown: 'Quieta, ya casi está.',
   capture: 'Guardando la foto.',
   review: 'Si no te gusta, puedes repetirla.',
-  style: 'Agrega una profesión o un accesorio si quieres, y mira tu dibujo.',
+  style: 'Toca Retrato o Anime para verlo en grande. El robot dibuja el que dejes elegido.',
   reveal: 'Esto tarda unos segundos.',
 }
 
@@ -133,10 +133,7 @@ export function PhotoboothApp({ onOpenAdmin }: { onOpenAdmin: () => void }) {
   }, [])
 
   const heading = HEADINGS[booth.status]
-  const hint =
-    booth.status === 'style' && booth.drawn
-      ? 'Toca Retrato o Anime para ver cómo queda. El robot dibuja el que dejes elegido.'
-      : RAIL_HINTS[booth.status]
+  const hint = RAIL_HINTS[booth.status]
 
   return (
     <div className="booth-shell">
@@ -190,14 +187,11 @@ export function PhotoboothApp({ onOpenAdmin }: { onOpenAdmin: () => void }) {
               </div>
 
               <div className="booth-stage-wrap">
-                {booth.status === 'style' && booth.photo ? (
+                {booth.status === 'style' && booth.sketch ? (
                   <StylePicker
-                    photo={booth.photo}
-                    traits={booth.traits}
                     styleId={booth.styleId}
-                    sketches={booth.drawn ? booth.sketches : null}
-                    preview={booth.drawn ? booth.sketch : null}
-                    onToggle={booth.toggleTrait}
+                    sketches={booth.sketches}
+                    preview={booth.sketch}
                     onStyle={booth.chooseStyle}
                   />
                 ) : (
@@ -250,7 +244,7 @@ export function PhotoboothApp({ onOpenAdmin }: { onOpenAdmin: () => void }) {
                         />
                       )}
 
-                      {(booth.status === 'review' || (booth.status === 'style' && booth.drawn)) && (
+                      {(booth.status === 'review' || booth.status === 'style') && (
                         <button
                           type="button"
                           className="btn booth-choice booth-choice--no"
@@ -268,16 +262,7 @@ export function PhotoboothApp({ onOpenAdmin }: { onOpenAdmin: () => void }) {
                           ME GUSTA
                         </button>
                       )}
-                      {booth.status === 'style' && !booth.drawn && (
-                        <button
-                          type="button"
-                          className="btn booth-choice booth-choice--yes"
-                          onClick={booth.proceed}
-                        >
-                          VER MI DIBUJO
-                        </button>
-                      )}
-                      {booth.status === 'style' && booth.drawn && (
+                      {booth.status === 'style' && (
                         <button
                           type="button"
                           className="btn booth-choice booth-choice--yes"
