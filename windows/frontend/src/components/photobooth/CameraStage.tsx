@@ -2,9 +2,8 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { CameraOff } from 'lucide-react'
 import Webcam from 'react-webcam'
 import type { RefObject } from 'react'
-import type { Comparison, PhotoboothStatus } from '../../hooks/usePhotobooth'
+import type { PhotoboothStatus } from '../../hooks/usePhotobooth'
 import type { FramingPose } from '../../hooks/useFraming'
-import { CompareSlider } from '../CompareSlider'
 import { CountdownOverlay } from './CountdownOverlay'
 import { FlashOverlay } from './FlashOverlay'
 import { FramingGuide } from './FramingGuide'
@@ -18,7 +17,6 @@ interface CameraStageProps {
   countdown: number
   photo: string | null
   sketch: string | null
-  comparison: Comparison | null
   progress: number
   cameraError: boolean
   /** Constraints negociados (suben una vez si la cámara ofrece más). */
@@ -43,7 +41,6 @@ export function CameraStage({
   countdown,
   photo,
   sketch,
-  comparison,
   progress,
   cameraError,
   videoConstraints,
@@ -99,28 +96,6 @@ export function CameraStage({
       {status === 'reveal' && photo && (
         <ProcessingOverlay photo={photo} sketch={sketch} progress={progress} />
       )}
-
-      <AnimatePresence>
-        {status === 'confirm' && sketch && (
-          <motion.div
-            key="print"
-            className="booth-print"
-            initial={{ opacity: 0, y: 70, rotate: -9, scale: 0.9 }}
-            animate={{ opacity: 1, y: 0, rotate: comparison ? 0 : -1.6, scale: 1 }}
-            exit={{ opacity: 0, y: 30, scale: 0.95 }}
-            transition={{ type: 'spring', stiffness: 190, damping: 21 }}
-          >
-            {comparison ? (
-              <CompareSlider before={comparison.before} after={comparison.after} />
-            ) : (
-              <div className="booth-print-frame">
-                <img src={sketch} alt="Tu retrato convertido en dibujo a lápiz" draggable={false} />
-                <span className="booth-print-caption">SYSCOM · Robot Dobot</span>
-              </div>
-            )}
-          </motion.div>
-        )}
-      </AnimatePresence>
 
       {liveVisible && !cameraError && <FramingGuide pose={pose} />}
 

@@ -1,4 +1,4 @@
-/* Antes y después en un solo cuadro: panel (Dibujar) y cabina (confirm). */
+/* Local e IA en un solo cuadro: panel, Dibujar. */
 .compare {
   /* Alto máximo del cuadro; el ancho sale de la proporción del dibujo. */
   --compare-height: 56vh;

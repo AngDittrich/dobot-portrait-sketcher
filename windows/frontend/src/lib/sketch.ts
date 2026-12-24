@@ -9,8 +9,8 @@
  * respaldo: si el backend no está levantado, la cabina sigue funcionando.
  */
 
-import { pictureOf, postSketch } from './api'
-import type { SketchPicture, SketchResponse } from './api'
+import { postSketch } from './api'
+import type { SketchResponse } from './api'
 import type { DrawingStyleId } from './drawingStyles'
 
 /** Ancho máximo de trabajo: suficiente para pantalla y ágil para el blur. */
@@ -35,8 +35,6 @@ export interface SketchDetail {
   ai: boolean
   image: string
   strokes: SketchStroke[]
-  /** `null` si se dibujó en el navegador. */
-  picture: SketchPicture | null
 }
 
 /** Un boceto por estilo. Sin IA solo viene el que se eligió. */
@@ -62,7 +60,7 @@ export async function generateStyleSketches(
   } catch (error) {
     console.warn('El backend no respondió; se usa el sketch local.', error)
     const image = await generateSketchLocal(photoDataUrl)
-    return { [style]: { id: null, image, strokes: [], ai: false, picture: null } }
+    return { [style]: { id: null, image, strokes: [], ai: false } }
   }
 }
 
@@ -73,17 +71,6 @@ function detailOf(result: SketchResponse): SketchDetail {
     ai: Boolean(provider) && provider !== 'xdog',
     image: result.image,
     strokes: result.strokes ?? [],
-    picture: pictureOf(result),
-  }
-}
-
-/** La misma foto sin IA, para comparar. `null` si no se pudo: es un extra, no detiene a nadie. */
-export async function generatePlainSketch(photoDataUrl: string): Promise<SketchDetail | null> {
-  try {
-    return detailOf(await postSketch(photoDataUrl, { useAi: false }))
-  } catch (error) {
-    console.warn('No salió la versión sin IA para comparar.', error)
-    return null
   }
 }
 

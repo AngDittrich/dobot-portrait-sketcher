@@ -28,10 +28,10 @@ El wizard tiene un solo estado a la vez, sin scroll (`src/hooks/usePhotobooth.ts
    Aquí, y solo aquí, se pide el boceto a la IA (`POST /api/sketch`): una sola
    imagen con los dos estilos.
 5. `reveal` — la foto entra en iris y se transforma en el dibujo.
-6. `confirm` — «¿Listo para ser dibujado?»: se cambia entre los dos estilos, con TOMAR OTRA a la izquierda y ¡SÍ! a la derecha.
+6. `style` otra vez — se ve el retrato en retrato o anime, con TOMAR OTRA y ¡SÍ!.
 7. `drawing` → `thanks` — el robot dibuja y la pantalla avisa de que el dibujo ya está.
 
-En `camera`, `review`, `style` y `confirm` corre un anillo de 3 minutos. Si la
+En `camera`, `review` y `style` corre un anillo de 3 minutos. Si la
 persona se va, todo vuelve solo a `attract`.
 
 **Regla de diseño del producto:** nada de badges genéricos («EN VIVO»), puntos de
