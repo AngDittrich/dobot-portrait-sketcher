@@ -11,9 +11,15 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
+from app.pipeline import arcs as arc_ops
 from app.pipeline import vectorize as vectorize_ops
 
 TOLERANCES_MM = (0.15, 0.25, 0.35)
+# Con arcos, 0.2 mm ya sale con menos órdenes que las rectas a 0.35.
+ARC_TOLERANCES_MM = (0.2, 0.25, 0.35)
+ARC_CAPTION_TOLERANCE_MM = 0.15
+# Los arcos se ajustan sobre el trazo casi sin simplificar.
+ARC_SOURCE_MM = 0.02
 JOIN_MAX_MM = 8.0
 # El rótulo ya viene en trazos separados a propósito (las dos panzas de la B,
 # la pierna de la R). Unirlos dibuja una raya que la letra no tiene.
@@ -34,12 +40,15 @@ def plan_robot_path(
     max_seconds: float,
     face_box: tuple[float, float, float, float] | None = None,
     rotate: bool = False,
+    use_arcs: bool = False,
 ) -> dict:
     """Devuelve los trazos finales, la trayectoria y los segundos estimados.
 
     `face_box` se conserva en la firma porque la cabina ya lo manda. No recorta:
     la cara que dibuja el modelo no cae en el rectángulo de la foto, y tirar
     lo que queda afuera abre huecos. El tope solo elige una tolerancia más gruesa.
+
+    `use_arcs` manda las curvas como `Arc` en vez de rectas cortas.
     """
     del face_box
     portrait = [np.asarray(stroke, dtype=np.float32) for stroke in strokes[:caption_from]]
@@ -47,12 +56,22 @@ def plan_robot_path(
     mm_per_px = float(target_width_mm) / max(1, width)
     ink = _ink(mask, height, width)
 
-    kept = list(portrait)
-    chosen = _compose(kept, caption, ink, mm_per_px, TOLERANCES_MM[0])
-    for tolerance in TOLERANCES_MM:
-        chosen = _compose(kept, caption, ink, mm_per_px, tolerance)
+    pieces: list[list[arc_ops.Piece]] | None = None
+    if use_arcs:
+        faces, letters = _compose(
+            portrait, caption, ink, mm_per_px, ARC_SOURCE_MM, caption_tolerance_mm=ARC_SOURCE_MM
+        )
+        letter_path = _with_arcs(letters, mm_per_px, ARC_CAPTION_TOLERANCE_MM)
+    for tolerance in ARC_TOLERANCES_MM if use_arcs else TOLERANCES_MM:
+        if use_arcs:
+            fitted = _with_arcs(faces, mm_per_px, tolerance) + letter_path
+            chosen = [points for points, _ in fitted]
+            pieces = [moves for _, moves in fitted]
+        else:
+            faces, letters = _compose(portrait, caption, ink, mm_per_px, tolerance)
+            chosen = faces + letters
         seconds = vectorize_ops.estimate_seconds(
-            chosen, width, target_width_mm=target_width_mm
+            chosen, width, target_width_mm=target_width_mm, pieces=pieces
         )
         if seconds <= max_seconds:
             break
@@ -63,10 +82,11 @@ def plan_robot_path(
         height,
         target_width_mm=target_width_mm,
         rotate=rotate,
+        pieces=pieces,
     )
     lifts = sum(1 for segment in trajectory.segments if segment["type"] == "travel")
     orders = sum(
-        max(0, len(segment["points"]) - 1)
+        len(segment.get("moves") or segment["points"][1:])
         for segment in trajectory.segments
         if segment["type"] == "draw"
     )
@@ -76,6 +96,8 @@ def plan_robot_path(
         "stats": {
             **trajectory.stats,
             "orders": orders,
+            "arcs": sum(piece.via is not None for stroke in pieces or [] for piece in stroke),
+            "tolerance_mm": tolerance,
             "lifts": lifts,
         },
     }
@@ -102,13 +124,30 @@ def _compose(
     ink: np.ndarray,
     mm_per_px: float,
     tolerance_mm: float,
-) -> list[np.ndarray]:
+    caption_tolerance_mm: float = TOLERANCES_MM[0],
+) -> tuple[list[np.ndarray], list[np.ndarray]]:
+    """Trazos del retrato y del rótulo, simplificados y unidos por separado."""
     simplified = [_simplify(stroke, tolerance_mm, mm_per_px) for stroke in portrait]
-    letters = [_simplify(stroke, TOLERANCES_MM[0], mm_per_px) for stroke in caption]
-    return [
-        *_join(simplified, ink, mm_per_px, JOIN_MAX_MM, require_ink=True),
-        *_join(letters, ink, mm_per_px, CAPTION_JOIN_MAX_MM, require_ink=False),
-    ]
+    letters = [_simplify(stroke, caption_tolerance_mm, mm_per_px) for stroke in caption]
+    return (
+        _join(simplified, ink, mm_per_px, JOIN_MAX_MM, require_ink=True),
+        _join(letters, ink, mm_per_px, CAPTION_JOIN_MAX_MM, require_ink=False),
+    )
+
+
+def _with_arcs(
+    strokes: list[np.ndarray], mm_per_px: float, tolerance_mm: float
+) -> list[tuple[np.ndarray, list[arc_ops.Piece]]]:
+    """Cada trazo como puntos en píxeles (vista previa) y sus órdenes en mm."""
+    fitted = []
+    for stroke in strokes:
+        path = np.asarray(stroke, dtype=np.float64) * mm_per_px
+        pieces = arc_ops.fit_stroke(path, tolerance_mm)
+        if not pieces:
+            continue
+        points = arc_ops.sample((path[0][0], path[0][1]), pieces) / mm_per_px
+        fitted.append((points.astype(np.float32), pieces))
+    return fitted
 
 
 def _simplify(points: np.ndarray, tolerance_mm: float, mm_per_px: float) -> np.ndarray:

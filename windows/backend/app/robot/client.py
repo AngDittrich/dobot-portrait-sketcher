@@ -16,6 +16,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from app.pipeline.arcs import arc_length
 from app.pipeline.vectorize import MEASURED_SPEED_MM_S
 from app.robot import feedback as feedback_ops
 from app.robot import frame as frame_ops
@@ -228,6 +229,9 @@ class Segment:
 
     type: str
     points: list[list[float]] = field(default_factory=list)
+    # Órdenes del trazo: `{"to": [x, y]}` es recta y con `"via"` es arco. Sin
+    # ellas se manda una recta por punto.
+    moves: list[dict] = field(default_factory=list)
 
     @property
     def length(self) -> float:
@@ -347,6 +351,9 @@ class _DryLink:
         from app.robot.mg400 import Reply
 
         parts = command[command.find("(") + 1 : command.find(")")].split(",")
+        if command.startswith("Arc("):
+            # Los cuatro primeros son el punto medio; el destino va después.
+            parts = parts[4:]
         try:
             self._target = (float(parts[0]), float(parts[1]), float(parts[2]), float(parts[3]))
         except (IndexError, ValueError):
@@ -1117,9 +1124,9 @@ class MG400Client(RobotClient):
         await self.ensure_j4()
         self._arm_points = self._sheet_path(trajectory)
         self._arm_total = self._arm_points[-1][2] if self._arm_points else 1.0
-        self._total = sum(len(segment.points) for segment in trajectory.segments)
+        self._total = sum(len(segment.moves or segment.points) for segment in trajectory.segments)
         logger.info(
-            "dibujo: %d segmentos, ~%d puntos, %.0f mm con lapiz abajo",
+            "dibujo: %d segmentos, ~%d ordenes, %.0f mm con lapiz abajo",
             len(trajectory.segments),
             self._total,
             trajectory.draw_length,
@@ -1149,7 +1156,9 @@ class MG400Client(RobotClient):
                         await self.ensure_j4()
                 else:
                     phase_started = self._clock()
-                    pen_down, held = await self._draw_segment(points, held, pen_down)
+                    pen_down, held = await self._draw_segment(
+                        points, held, pen_down, segment.moves
+                    )
                     self._motion["draw_s"] = float(self._motion["draw_s"]) + (
                         self._clock() - phase_started
                     )
@@ -1172,6 +1181,7 @@ class MG400Client(RobotClient):
         points: list[list[float]],
         held: list[float] | None,
         pen_down: bool,
+        moves: list[dict] | None = None,
     ) -> tuple[bool, list[float]]:
         start = points[0]
         cerca = (
@@ -1199,6 +1209,9 @@ class MG400Client(RobotClient):
                 if await self._goto(start[0], start[1], self.z_draw,  self.speed_factor, 0):
                     pen_down = True
                     held = start
+        if moves:
+            held = await self._draw_moves(moves, start, held)
+            return pen_down, held if held is not None else start
         for point in points[1:]:
             # Solo se elimina ruido submilimétrico. Los vértices útiles ya
             # salen simplificados de la trayectoria y preservan los detalles
@@ -1229,6 +1242,41 @@ class MG400Client(RobotClient):
             ):
                 held = points[-1]
         return pen_down, held if held is not None else start
+
+    async def _draw_moves(
+        self, moves: list[dict], start: list[float], held: list[float] | None
+    ) -> list[float] | None:
+        """Manda las rectas y arcos que ya calculó el planificador."""
+        expected = start
+        for move in moves:
+            end, via = move["to"], move.get("via")
+            # `Arc` sale de donde esté el brazo. Si el punto anterior no cupo,
+            # el arco sería otro: se sustituye por rectas.
+            fits = via is not None and held is not None and _near(held, expected)
+            if fits:
+                via_x, via_y, _z, _r = self._map(via[0], via[1], self.z_draw)
+                fits = not self._mas_adentro(via_x, via_y)
+            stops = [(end, via)] if via is None or fits else [(via, None), (end, None)]
+            for point, middle in stops:
+                if held is None:
+                    progress_mm = 0.0
+                elif middle is None:
+                    progress_mm = _distance(held, point)
+                else:
+                    progress_mm = arc_length(held, middle, point)
+                if await self._goto(
+                    point[0],
+                    point[1],
+                    self.z_draw,
+                    self.speed_factor,
+                    self.cp_draw,
+                    progress_mm=progress_mm,
+                    progress_segment=self._progress_segment,
+                    via=middle,
+                ):
+                    held = point
+            expected = end
+        return held
 
     async def _travel(
         self,
@@ -1271,11 +1319,13 @@ class MG400Client(RobotClient):
         progress_mm: float = 0.0,
         progress_segment: Segment | None = None,
         queued: bool = False,
+        via: list[float] | None = None,
     ) -> bool:
         """Manda el punto. False si quedó fuera del brazo y se saltó para seguir dibujando.
 
         `queued` encola una orden con CP=0 (subir o viajar) sin esperar su
         llegada: el controlador la ejecuta en orden y frena en ese punto.
+        Con `via` la orden es un arco que pasa por ese punto del dibujo.
         """
         if self._cancel:
             raise DrawCancelled()
@@ -1290,6 +1340,10 @@ class MG400Client(RobotClient):
             )
             return False
         command = self._movl(robot_x, robot_y, real_z, rotation, speed, cp)
+        # Con qué repetir la orden si no se sabe si el controlador la tomó.
+        # Un MovL repetido no hace nada; un Arc repetido saldría de su propio
+        # final y dibujaría otra curva.
+        retry = [command]
         target = (robot_x, robot_y, real_z)
         distance = 0.0
         if self._last_point is not None:
@@ -1298,6 +1352,12 @@ class MG400Client(RobotClient):
                 + (target[1] - self._last_point[1]) ** 2
                 + (target[2] - self._last_point[2]) ** 2
             ) ** 0.5
+        if via is not None:
+            middle = self._map(via[0], via[1], z)
+            retry = [self._movl(*middle, speed, cp), command]
+            command = self._arc(middle, (robot_x, robot_y, real_z, rotation), speed, cp)
+            if self._last_point is not None:
+                distance = arc_length(self._last_point[:2], middle[:2], target[:2])
         blend = cp == self.cp_draw and z == self.z_draw
         en_vuelo = self.pipeline > 1 and (blend or (queued and cp == 0))
         # Una orden de tinta en vuelo recorta su esquina hacia la siguiente.
@@ -1310,8 +1370,8 @@ class MG400Client(RobotClient):
             self._motion["queue_s"] = float(self._motion["queue_s"]) + (
                 self._clock() - queue_started
             )
-        await self._pace(target, speed)
-        await self._move(command)
+        await self._pace(target, speed, distance if via is not None else None)
+        await self._move(command, retry)
         self._queue_end = (robot_x, robot_y)
         self._queue_idle = False
         if en_vuelo:
@@ -1357,7 +1417,8 @@ class MG400Client(RobotClient):
                     return False
                 if self._resets_left > 0:
                     await self._unstick()
-                    await self._move(command)
+                    for again in retry:
+                        await self._move(again)
                     await self._wait_arrival(robot_x, robot_y, distance, speed)
             await self._record_progress(progress_mm, progress_segment)
         self._last_point = target
@@ -1689,7 +1750,12 @@ class MG400Client(RobotClient):
             if code != 0:
                 logger.warning("%s devolvio %s tras el limite", command, code)
 
-    async def _pace(self, target: tuple[float, float, float], speed: int) -> None:
+    async def _pace(
+        self,
+        target: tuple[float, float, float],
+        speed: int,
+        distance_mm: float | None = None,
+    ) -> None:
         """Deja pasar el tiempo justo para no llenar la cola del controlador.
 
         La cola llena es lo que provoca el -30000, y varios -30000 seguidos
@@ -1700,6 +1766,8 @@ class MG400Client(RobotClient):
         recorta la esquina y la pose se aleja del punto antes de que el
         controlador consuma la orden; si eso cuenta como llegada, el envío
         se vuelve continuo y el socket se cae cerca de la orden 100.
+
+        `distance_mm` es el largo de un arco; sin él se mide en línea recta.
         """
         if self.pace_lead_s <= 0:
             return
@@ -1713,6 +1781,8 @@ class MG400Client(RobotClient):
                 + (target[1] - previous[1]) ** 2
                 + (target[2] - previous[2]) ** 2
             ) ** 0.5
+            if distance_mm is not None:
+                distancia = distance_mm
             self._pace_due = max(self._pace_due or now, now) + pace_gap_s(
                 distancia, self._mm_s(speed), self._acc()
             )
@@ -1743,6 +1813,19 @@ class MG400Client(RobotClient):
         return (
             f"MovL({x:.3f},{y:.3f},{z:.3f},{r:.3f},"
             f"SpeedL={int(speed)},AccL={int(self.acc_mm_s2)},CP={_blend(cp)})"
+        )
+
+    def _arc(
+        self,
+        via: tuple[float, float, float, float],
+        end: tuple[float, float, float, float],
+        speed: int,
+        cp: int,
+    ) -> str:
+        """Arc con los mismos parámetros que el MovL de los trazos."""
+        coords = ",".join(f"{value:.3f}" for value in (*via, *end))
+        return (
+            f"Arc({coords},SpeedL={int(speed)},AccL={int(self.acc_mm_s2)},CP={_blend(cp)})"
         )
 
     async def visit(
@@ -1874,7 +1957,7 @@ class MG400Client(RobotClient):
         await asyncio.to_thread(self._link.prepare, rate)  # type: ignore[attr-defined]
         self._prepared_rate = rate
 
-    async def _move(self, command: str) -> None:
+    async def _move(self, command: str, retry: list[str] | None = None) -> None:
         from app.robot.mg400 import MG400Error, QUEUE_FULL_CODE
 
         self.commands.append(command)
@@ -1949,7 +2032,10 @@ class MG400Client(RobotClient):
             self._drop()
             try:
                 await self.connect()
-                reply = await asyncio.to_thread(self._link.move, command)  # type: ignore[attr-defined]
+                for again in retry or [command]:
+                    reply = await asyncio.to_thread(self._link.move, again)  # type: ignore[attr-defined]
+                    if not getattr(reply, "ok", False):
+                        break
             except Exception:  # noqa: BLE001 - se reintenta el reenvío
                 logger.exception("orden %d: no se pudo reconectar", self._sent)
                 continue
@@ -2033,7 +2119,9 @@ class MG400Client(RobotClient):
 
         if trajectory.width_mm <= 0 or trajectory.height_mm <= 0:
             raise MG400Error("la trayectoria no trae el tamano del papel")
-        tolerance = 0.05
+        # Un arco puede asomarse al borde lo que mide la tolerancia más gruesa
+        # del planificador (0.35 mm). Eso no saca el lápiz de la hoja.
+        tolerance = 0.4
         for segment in trajectory.segments:
             for point in segment.points:
                 x, y = point[0], point[1]
@@ -2164,6 +2252,11 @@ def _setting(name: str, default: str = "") -> str:
     if raw is not None and raw.strip():
         return raw.strip()
     return _dotenv().get(name, default).strip()
+
+
+def arcs_enabled() -> bool:
+    """`ROBOT_ARCS=0` vuelve a mandar las curvas como rectas cortas."""
+    return _setting("ROBOT_ARCS", "1").lower() not in {"0", "false", "no"}
 
 
 def configure_logging() -> None:

@@ -62,6 +62,7 @@ from app.robot.client import (  # noqa: E402
     MockRobotClient,
     Segment,
     Trajectory,
+    arcs_enabled,
     configure_logging,
     robot_from_env,
 )
@@ -301,6 +302,7 @@ def build_sketch(
         max_seconds=params.max_draw_seconds,
         face_box=face_box,
         rotate=params.rotate,
+        use_arcs=arcs_enabled(),
     )
     ordered = planned["strokes"]
     trajectory_stats = planned["stats"]
@@ -466,7 +468,10 @@ async def create_job(payload: JobRequest) -> dict:
         sketches.put(sketch_id, sketch)
 
     trajectory = Trajectory(
-        segments=[Segment(type=item["type"], points=item["points"]) for item in sketch.segments],
+        segments=[
+            Segment(type=item["type"], points=item["points"], moves=item.get("moves", []))
+            for item in sketch.segments
+        ],
         width_mm=float(sketch.stats.get("target_width_mm", 140.0)),
         height_mm=float(sketch.stats.get("height_mm", 0.0)),
     )
