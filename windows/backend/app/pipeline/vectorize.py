@@ -657,9 +657,20 @@ def _move_seconds(distance_mm: float, speed_mm_s: float, acc_mm_s2: float) -> fl
     if distance_mm <= 0 or speed_mm_s <= 0:
         return 0.0
     # Import perezoso: el cliente ya importa este módulo al arrancar.
-    from app.robot.client import PACE_EFFICIENCY, effective_speed_mm_s
+    from app.robot.client import (
+        GLOBAL_SPEED_PERCENT,
+        MEASURED_GLOBAL_PERCENT,
+        PACE_EFFICIENCY,
+        effective_speed_mm_s,
+    )
 
-    rate = effective_speed_mm_s(distance_mm, speed_mm_s, acc_mm_s2) * PACE_EFFICIENCY
+    # Las cifras se midieron con SpeedFactor(20) y la cabina dibuja al 100: sin
+    # esta escala se anunciaba el doble y se elegía siempre el trazo más burdo.
+    scale = GLOBAL_SPEED_PERCENT / MEASURED_GLOBAL_PERCENT
+    rate = (
+        effective_speed_mm_s(distance_mm, speed_mm_s * scale, acc_mm_s2 * scale)
+        * PACE_EFFICIENCY
+    )
     return float(distance_mm) / rate
 
 
