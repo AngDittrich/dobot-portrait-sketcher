@@ -95,11 +95,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export async function postSketch(
   image: string,
   {
+    traits = [],
     style = DEFAULT_STYLE,
     source = 'photo',
     useAi = true,
     frameRatio,
   }: {
+    traits?: string[]
     style?: DrawingStyleId
     source?: 'photo' | 'ink'
     useAi?: boolean
@@ -108,7 +110,7 @@ export async function postSketch(
 ): Promise<SketchResponse> {
   return request<SketchResponse>('/api/sketch', {
     method: 'POST',
-    body: JSON.stringify({ image, style, source, caption: true, frame_ratio: frameRatio && Math.min(3, Math.max(0.3, frameRatio)), params: { use_ai: useAi } }),
+    body: JSON.stringify({ image, traits, style, source, caption: true, frame_ratio: frameRatio && Math.min(3, Math.max(0.3, frameRatio)), params: { use_ai: useAi } }),
   })
 }
 

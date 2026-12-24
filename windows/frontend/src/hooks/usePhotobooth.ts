@@ -7,19 +7,21 @@ import {
   type SketchDetail,
   type StyleSketches,
 } from '../lib/sketch'
+import { EMPTY_TRAITS, selectedTraitIds, toggleTrait } from '../lib/traits'
+import type { TraitGroup, TraitSelection } from '../lib/traits'
 import { DEFAULT_STYLE, isDrawingStyle } from '../lib/drawingStyles'
 import type { DrawingStyleId } from '../lib/drawingStyles'
 
 /**
  * Wizard de la cabina, conectado al backend de main.
  *
- *   attract → camera → countdown → capture → review
+ *   attract → camera → countdown → capture → review → style
  *        → reveal → style → drawing → thanks → attract
  *                                     ↘ robotError → drawing | attract
  *
- * La foto se muestra antes de gastar un token. La IA corre al pulsar ME
- * GUSTA y en style se elige entre los dos retratos que entregó. Al pulsar
- * ¡SÍ! se crea el trabajo del robot.
+ * La foto se muestra antes de gastar un token. La IA corre al salir de
+ * style, con los rasgos elegidos, y vuelve ahí con el retrato en los dos
+ * estilos para elegir uno. Al pulsar ¡SÍ! se crea el trabajo del robot.
  */
 
 export type PhotoboothStatus =
@@ -53,6 +55,7 @@ interface PhotoboothState {
   status: PhotoboothStatus
   countdown: number
   photo: string | null
+  traits: TraitSelection
   styleId: DrawingStyleId
   /** Un boceto por estilo; en pantalla va el de `styleId`. */
   sketches: StyleSketches
@@ -70,7 +73,9 @@ type Action =
   | { type: 'CAPTURED'; photo: string }
   | { type: 'REVIEW' }
   | { type: 'LIKE' }
+  | { type: 'TOGGLE'; group: TraitGroup; id: string }
   | { type: 'STYLE'; id: DrawingStyleId }
+  | { type: 'CONTINUE' }
   | { type: 'PROGRESS'; value: number }
   | { type: 'REVEALED'; sketches: StyleSketches }
   | { type: 'DRAW' }
@@ -121,6 +126,7 @@ const initialState: PhotoboothState = {
   status: 'attract',
   countdown: COUNTDOWN_FROM,
   photo: null,
+  traits: EMPTY_TRAITS,
   styleId: DEFAULT_STYLE,
   sketches: {},
   progress: 0,
@@ -135,6 +141,11 @@ function cleared(state: PhotoboothState, status: PhotoboothStatus, toast: ToastD
     celebrationId: state.celebrationId,
     toast,
   }
+}
+
+/** Con el retrato hecho ya no se cambian los rasgos: sería otra consulta. */
+function isDrawn({ sketches }: PhotoboothState): boolean {
+  return Object.keys(sketches).length > 0
 }
 
 function reducer(state: PhotoboothState, action: Action): PhotoboothState {
@@ -153,6 +164,7 @@ function reducer(state: PhotoboothState, action: Action): PhotoboothState {
         ...state,
         status: 'capture',
         photo: action.photo,
+        traits: EMPTY_TRAITS,
         styleId: DEFAULT_STYLE,
         sketches: {},
         progress: 0,
@@ -161,11 +173,19 @@ function reducer(state: PhotoboothState, action: Action): PhotoboothState {
       return { ...state, status: 'review' }
     case 'LIKE':
       if (state.status !== 'review') return state
-      return { ...state, status: 'reveal' }
+      return { ...state, status: 'style' }
+    case 'TOGGLE': {
+      if (state.status !== 'style' || isDrawn(state)) return state
+      // toggleTrait retira lo que se encimaría: bombero ya lleva casco.
+      return { ...state, traits: toggleTrait(state.traits, action.group, action.id) }
+    }
     case 'STYLE':
       if (!isDrawingStyle(action.id)) return state
       if (state.status !== 'style') return state
       return { ...state, styleId: action.id }
+    case 'CONTINUE':
+      if (state.status !== 'style' || isDrawn(state)) return state
+      return { ...state, status: 'reveal', sketches: {}, progress: 0 }
     case 'PROGRESS':
       return { ...state, progress: action.value }
     case 'REVEALED':
@@ -176,7 +196,7 @@ function reducer(state: PhotoboothState, action: Action): PhotoboothState {
         progress: 1,
       }
     case 'DRAW':
-      if (state.status !== 'style' && state.status !== 'robotError') return state
+      if (!(state.status === 'style' && isDrawn(state)) && state.status !== 'robotError') return state
       return { ...state, status: 'drawing' }
     case 'ROBOT_FAILED':
       if (state.status !== 'drawing') return state
@@ -259,9 +279,9 @@ export function usePhotobooth(webcamRef: RefObject<Webcam | null>) {
       }
     }
 
-    // La IA corre aquí, ya con la foto aceptada. Si el backend
+    // La IA corre aquí, ya con la foto aceptada y los rasgos. Si el backend
     // no está, generateStyleSketches dibuja en local (sin trazos).
-    generateStyleSketches(state.photo, state.styleId)
+    generateStyleSketches(state.photo, selectedTraitIds(state.traits), state.styleId)
       .then((sketches) => {
         sketchResult = sketches
         sketchReady = true
@@ -314,7 +334,7 @@ export function usePhotobooth(webcamRef: RefObject<Webcam | null>) {
       cancelled = true
       cancelAnimationFrame(raf)
     }
-  }, [state.status, state.photo, state.styleId])
+  }, [state.status, state.photo, state.traits, state.styleId])
 
   /**
    * Pantalla de dibujo: si hay un trabajo del robot, espera a que termine.
@@ -497,9 +517,15 @@ export function usePhotobooth(webcamRef: RefObject<Webcam | null>) {
 
   const like = useCallback(() => dispatch({ type: 'LIKE' }), [])
 
+  const toggleTrait = useCallback((group: TraitGroup, id: string) => {
+    dispatch({ type: 'TOGGLE', group, id })
+  }, [])
+
   const chooseStyle = useCallback((id: DrawingStyleId) => {
     dispatch({ type: 'STYLE', id })
   }, [])
+
+  const proceed = useCallback(() => dispatch({ type: 'CONTINUE' }), [])
 
   const resetIdle = useCallback(() => setIdleBump((value) => value + 1), [])
 
@@ -512,6 +538,8 @@ export function usePhotobooth(webcamRef: RefObject<Webcam | null>) {
     sketch: sketch?.image ?? null,
     /** Trazos del boceto, para ir pintándolos mientras el robot dibuja. */
     strokes: sketch?.strokes ?? NO_STROKES,
+    /** El retrato ya está hecho: se puede dibujar. */
+    drawn: isDrawn(state),
     inCameraFlow: CAMERA_FLOW.includes(state.status),
     idleLeftMs: waiting ? idleLeftMs : null,
     robotJob,
@@ -524,7 +552,9 @@ export function usePhotobooth(webcamRef: RefObject<Webcam | null>) {
     cancelDrawing,
     retake,
     like,
+    toggleTrait,
     chooseStyle,
+    proceed,
     resetIdle,
     dismissToast,
   }
