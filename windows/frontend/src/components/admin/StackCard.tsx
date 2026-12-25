@@ -35,7 +35,7 @@ export function StackCard({ status, actions }: { status: AdminStatus | null; act
   }
 
   return (
-    <section className="admin-card admin-card--wide admin-stack">
+    <section className="admin-stack">
       <header className="admin-tile-head">
         <span className="admin-tile-icon" aria-hidden="true">
           <Layers size={18} />

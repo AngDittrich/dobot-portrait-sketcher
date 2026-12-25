@@ -295,7 +295,7 @@ export function useAdminActions(token: string, options: AdminActionsOptions) {
   const teachCorner = useCallback(
     async (label: string): Promise<RobotPose> => {
       const pose = await readPose()
-      onNotice(`Esquina ${label} tomada. Falta Guardar cabina.`)
+      onNotice(`Esquina ${label} tomada. Falta guardar la calibración.`)
       return pose
     },
     [readPose, onNotice],

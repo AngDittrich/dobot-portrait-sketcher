@@ -4,6 +4,7 @@ import { PhotoboothApp } from './components/photobooth/PhotoboothApp'
 import { useRoute } from './hooks/useRoute'
 import './styles/photobooth.css'
 import './styles/admin.css'
+import './styles/calibration.css'
 import './styles/robot.css'
 
 /**

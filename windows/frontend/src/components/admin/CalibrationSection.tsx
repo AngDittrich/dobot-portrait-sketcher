@@ -1,106 +1,45 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
-import { Crosshair, Loader2, LocateFixed, Move, Navigation, PenLine, RectangleHorizontal, RotateCw, Route, Scan } from 'lucide-react'
-import type { AdminSheet, AdminStatus, Calibration, CornerPose, SpotId } from '../../lib/api'
+import { useEffect, useRef, useState } from 'react'
+import { Check, Loader2 } from 'lucide-react'
+import type { AdminStatus, Calibration, CornerPose, SpotId } from '../../lib/api'
 import type { AdminActions } from '../../hooks/useAdminActions'
 import { ReachMap } from './ReachMap'
+import { SheetFigure } from './SheetFigure'
+import { SheetPicker } from './SheetPicker'
 import { StackCard } from './StackCard'
+import { TipPad } from './TipPad'
+import type { TipAxis } from './TipPad'
 import { emptyXyz, num, readXyz, settingsFrom, sheetOf, useBoothForm, xyzOf } from './boothDraft'
 import type { CornerKey, Xyz } from './boothDraft'
 
 /**
- * Enseñar la hoja: se mueve la punta, se toman las esquinas y el rectángulo
- * se endereza solo. La conexión y el trazo viven en Configuración.
+ * Enseñar la hoja como guía: una esquina a la vez, comprobar, guardar y
+ * registrar la pila. Los controles de la punta no se mueven de su lugar. La
+ * conexión y el trazo viven en Configuración.
  */
 
-const REACH_WIDTH_MM = 440
-const REACH_DEPTH_MM = 240
-const STEPS = [0.1, 1, 5, 10]
 const STEP_SPEED = 20
-const AXES = ['Y+', 'X-', 'X+', 'Y-', 'Z+', 'Z-', 'J4+', 'J4-'] as const
 
-const CORNER_INFO: { id: CornerKey; label: string; hint: string }[] = [
-  { id: 'tl', label: 'Superior izquierda', hint: 'Donde empieza el dibujo, mirando la hoja de frente.' },
-  { id: 'tr', label: 'Superior derecha', hint: 'El otro extremo del borde de arriba.' },
-  { id: 'bl', label: 'Inferior izquierda', hint: 'Bajando por el borde izquierdo.' },
-  {
-    id: 'br',
-    label: 'Inferior derecha',
-    hint: 'Se calcula para que la hoja quede a escuadra. También puedes tomarla o escribirla.',
-  },
+type StepId = CornerKey | 'check' | 'stack'
+/** Lo que se abre en lugar del dibujo de la hoja. */
+type Panel = 'fields' | 'paper' | 'reach' | null
+
+const CORNERS: Record<CornerKey, { label: string; title: string }> = {
+  tl: { label: 'Superior izquierda', title: 'Lleva la punta a la esquina superior izquierda' },
+  tr: { label: 'Superior derecha', title: 'Lleva la punta a la esquina superior derecha' },
+  bl: { label: 'Inferior izquierda', title: 'Lleva la punta a la esquina inferior izquierda' },
+  br: { label: 'Inferior derecha', title: 'Lleva la punta a la esquina inferior derecha' },
+}
+
+const STEPS: { id: StepId; label: string }[] = [
+  { id: 'tl', label: CORNERS.tl.label },
+  { id: 'tr', label: CORNERS.tr.label },
+  { id: 'bl', label: CORNERS.bl.label },
+  { id: 'check', label: 'Comprobar' },
+  { id: 'stack', label: 'Pila de hojas' },
 ]
 
-function SheetPicker({
-  papers,
-  selectedId,
-  onSelect,
-  onMark,
-  marking,
-  markDisabled,
-}: {
-  papers: AdminSheet[]
-  selectedId: string
-  onSelect: (id: string) => void
-  onMark: () => void
-  marking: boolean
-  markDisabled: boolean
-}) {
-  const selected = papers.find((paper) => paper.id === selectedId) ?? papers[0]
-  return (
-    <div className="admin-sheet-picker">
-      <div className="admin-sheet-stage">
-        <div
-          className="admin-sheet-page"
-          style={{
-            width: `${(selected.width_mm / REACH_WIDTH_MM) * 100}%`,
-            height: `${(selected.height_mm / REACH_DEPTH_MM) * 100}%`,
-          }}
-        >
-          <span
-            className="admin-sheet-draw"
-            style={{
-              width: `${(selected.draw_width_mm / selected.width_mm) * 100}%`,
-              height: `${(selected.draw_height_mm / selected.height_mm) * 100}%`,
-            }}
-          />
-        </div>
-      </div>
-      <p className="admin-sheet-caption">
-        Alcance {REACH_WIDTH_MM}×{REACH_DEPTH_MM} mm · {selected.label} a escala · retrato{' '}
-        {Math.round(selected.draw_width_mm)}×{Math.round(selected.draw_height_mm)} mm
-      </p>
-      <div className="admin-sheet-row" role="group" aria-label="Tamaño de hoja">
-        {papers.map((paper) => (
-          <button
-            key={paper.id}
-            type="button"
-            className="admin-sheet-pick"
-            aria-pressed={paper.id === selected.id}
-            disabled={!paper.fits}
-            title={paper.reason || `${paper.width_mm} × ${paper.height_mm} mm, lado largo a lo ancho`}
-            onClick={() => onSelect(paper.id)}
-            style={{ '--w': paper.width_mm, '--h': paper.height_mm } as CSSProperties}
-          >
-            <span className="admin-sheet-pick-page" />
-            <span className="admin-sheet-pick-name">{paper.label}</span>
-          </button>
-        ))}
-      </div>
-      <button
-        type="button"
-        className="admin-press admin-sheet-mark"
-        disabled={markDisabled || marking}
-        title="Centra el tamaño estándar en las esquinas. Si la hoja medida es otra, este marco no cae sobre el papel."
-        onClick={onMark}
-      >
-        <RectangleHorizontal size={16} aria-hidden="true" />
-        {marking ? 'Marcando…' : `Marcar el marco de ${selected.label}`}
-      </button>
-      <p className="admin-sheet-caption">
-        Centra {selected.label} en las esquinas. Si lo medido es otro tamaño, el marco queda corrido respecto al papel.
-      </p>
-    </div>
-  )
-}
+const NEXT: Record<CornerKey, StepId> = { tl: 'tr', tr: 'bl', bl: 'check', br: 'check' }
+const BACK: Record<CornerKey, StepId | null> = { tl: null, tr: 'tl', bl: 'tr', br: 'check' }
 
 export function CalibrationSection({
   status,
@@ -121,7 +60,10 @@ export function CalibrationSection({
   const [tracing, setTracing] = useState(false)
   const [moving, setMoving] = useState('')
   const [stepping, setStepping] = useState(false)
-  const [step, setStep] = useState(1)
+  const [size, setSize] = useState(1)
+  const [chosen, setChosen] = useState<StepId | null>(null)
+  const [panel, setPanel] = useState<Panel>(null)
+  const steps = useRef<HTMLElement>(null)
   const sentJ4 = useRef<number | null>(null)
   const busy = Boolean(status?.busy)
   const live = status?.pose ?? []
@@ -165,6 +107,13 @@ export function CalibrationSection({
   const problems = previewReady ? (calibration?.errors ?? []) : []
   const shapeError = previewReady ? preview.error : ''
 
+  function open(next: StepId) {
+    setChosen(next)
+    setPanel(null)
+    // En teléfono el paso nuevo empieza arriba, no donde quedó el anterior.
+    steps.current?.scrollIntoView({ block: 'start' })
+  }
+
   function j4Number(): number | undefined {
     const value = Number(booth?.j4)
     return Number.isFinite(value) ? value : undefined
@@ -207,9 +156,10 @@ export function CalibrationSection({
   async function teach(id: CornerKey) {
     if (!robot || busy) return
     try {
-      const label = CORNER_INFO.find((item) => item.id === id)?.label.toLowerCase() ?? id
+      const label = CORNERS[id].label.toLowerCase()
       const pose = await actions.teachCorner(label)
       writeCorner(id, xyzOf(pose), pose.r)
+      open(NEXT[id])
     } catch {
       // El aviso ya lo dejó el hook.
     }
@@ -229,19 +179,19 @@ export function CalibrationSection({
     }
   }
 
-  async function nudge(axis: (typeof AXES)[number]) {
+  async function nudge(axis: TipAxis) {
     if (!robot || busy || stepping) return
     setStepping(true)
     try {
       if (axis.startsWith('J4')) {
         const current = j4Number() ?? -50
-        const next = Math.round((current + (axis.endsWith('+') ? step : -step)) * 1000) / 1000
+        const next = Math.round((current + (axis.endsWith('+') ? size : -size)) * 1000) / 1000
         patch('j4', String(next))
         await actions.send({ action: 'j4home', j4: next })
         sentJ4.current = next
       } else {
         await holdJ4()
-        await actions.send({ action: 'step', axis, mm: step, speed: STEP_SPEED })
+        await actions.send({ action: 'step', axis, mm: size, speed: STEP_SPEED })
       }
     } catch {
       // El aviso ya lo dejó el hook.
@@ -322,6 +272,7 @@ export function CalibrationSection({
     setSaving(true)
     try {
       await actions.saveBooth(settingsFrom(booth, corners, brManual))
+      open('stack')
     } catch {
       // El aviso ya lo dejó el hook.
     } finally {
@@ -337,287 +288,243 @@ export function CalibrationSection({
     )
   }
 
-  const blocked = robot && (!sheet || Boolean(shapeError) || problems.length > 0)
+  // Sin la respuesta del cálculo todavía no se sabe si la hoja cabe en el alcance.
+  const blocked = robot && (!sheet || !previewReady || Boolean(shapeError) || problems.length > 0)
   const armBusy = busy || stepping || Boolean(moving)
+  // Al entrar se abre la primera esquina que falta.
+  const missing = (['tl', 'tr', 'bl'] as const).find((id) => !corners[id])
+  const step: StepId = chosen ?? missing ?? 'check'
+  const corner = step === 'check' || step === 'stack' ? null : step
 
-  return (
-    <div className="admin-section">
-      <form
-        className="admin-config"
-        onSubmit={(event) => {
-          event.preventDefault()
-          void saveBooth()
-        }}
-      >
-        <section className="admin-card admin-card--wide">
-          <header className="admin-tile-head">
-            <span className="admin-tile-icon" aria-hidden="true">
-              <Move size={18} />
-            </span>
-            <div>
-              <h3>Mover la punta</h3>
-              <p>X hacia arriba del mapa, Y a la izquierda, Z arriba. Un paso coloca la punta sobre el papel.</p>
-            </div>
-          </header>
-          <div className="admin-live">
-            <span className="admin-live-label">En el robot</span>
-            {live.length >= 3 ? (
-              <Coords values={[live[0], live[1], live[2]]} j4={liveJ4} />
-            ) : (
-              <span className="admin-card-hint">Sin pose todavía</span>
-            )}
-          </div>
-          <div className="admin-j4-field">
-            <label>
-              <span className="admin-field-name">
-                <RotateCw size={14} aria-hidden="true" />
-                J4 de la hoja
-              </span>
-              <input
-                inputMode="decimal"
-                value={booth.j4}
-                disabled={!robot}
-                onChange={(event) => patch('j4', event.target.value)}
-                onBlur={() => void holdJ4().catch(() => undefined)}
-              />
-            </label>
-            <button type="button" className="admin-press" disabled={!robot || armBusy} onClick={() => void takeJ4()}>
-              <Crosshair size={16} aria-hidden="true" />
-              Tomar J4
-            </button>
-          </div>
-          <p className="admin-card-note">
-            Un solo ángulo para toda la hoja. Si cada esquina llevara otra muñeca, la punta se correría.
+  function done(id: StepId): boolean {
+    if (id === 'check') return Boolean(status?.frame?.corners) && !missing
+    if (id === 'stack') return Boolean(status?.stack)
+    return Boolean(corners[id])
+  }
+
+  function toggle(next: Panel) {
+    // Fija el paso: al completar una esquina a mano no debe brincar a la que falta.
+    setChosen(step)
+    setPanel((value) => (value === next ? null : next))
+  }
+
+  function cornerStep(id: CornerKey) {
+    const fields = fieldsOf(id)
+    const taken = id === 'br' ? brManual : Boolean(corners[id])
+    const residual = id === 'br' ? 0 : (calibration?.residuals_mm?.[id] ?? 0)
+    const back = BACK[id]
+    return (
+      <>
+        <h2>{CORNERS[id].title}</h2>
+        <p>
+          {id === 'tl' ? '' : 'Primero sube la punta para no rayar. '}
+          Baja hasta tocar el papel y que la pluma se hunda unos 2 mm.
+        </p>
+        {residual > 0.3 && (
+          <p className="calib-warn">
+            El rectángulo la mueve {residual.toFixed(1)} mm. Ir a esta esquina va al rectángulo.
           </p>
-          <div className="admin-nudge">
-            <div className="admin-nudge-size">
-              <span>Un paso</span>
-              <div className="admin-segment" role="group" aria-label="Tamaño del paso">
-                {STEPS.map((size) => (
-                  <button key={size} type="button" className={step === size ? 'is-on' : ''} onClick={() => setStep(size)}>
-                    {size}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="admin-nudge-axes" role="group" aria-label="Pasos en X, Y, Z y J4">
-              {AXES.map((axis) => (
-                <button key={axis} type="button" className="admin-press" disabled={!robot || armBusy} onClick={() => void nudge(axis)}>
-                  {axis}
-                </button>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        <section className="admin-card admin-card--wide">
-          <header className="admin-tile-head">
-            <span className="admin-tile-icon" aria-hidden="true">
-              <Scan size={18} />
-            </span>
-            <div>
-              <h3>Esquinas de la hoja</h3>
-              <p>La punta tiene que tocar el papel al tomar cada esquina.</p>
-            </div>
-          </header>
-          <div className="admin-corners">
-            {CORNER_INFO.map((item) => {
-              const fields = fieldsOf(item.id)
-              const set = item.id === 'br' ? brManual || Boolean(calibration) : Boolean(corners[item.id])
-              const residual = calibration?.residuals_mm?.[item.id] ?? 0
-              return (
-                <div key={item.id} className={`admin-corner is-${item.id}${set ? ' is-set' : ''}`}>
-                  <div className="admin-corner-info">
-                    <span className="admin-corner-glyph" aria-hidden="true" />
-                    <strong>
-                      {item.label}
-                      {item.id === 'br' ? <em className="admin-corner-badge">{brManual ? 'A mano' : 'Calculada'}</em> : null}
-                    </strong>
-                    {item.id !== 'br' || brManual || calibration ? (
-                      <div className="admin-xyz">
-                        {(['x', 'y', 'z'] as const).map((axis) => (
-                          <label key={axis}>
-                            {axis.toUpperCase()}
-                            <input
-                              inputMode="decimal"
-                              value={fields[axis]}
-                              aria-label={`${axis.toUpperCase()} de ${item.label}`}
-                              onChange={(event) => editCorner(item.id, axis, event.target.value)}
-                            />
-                          </label>
-                        ))}
-                      </div>
-                    ) : (
-                      <p>{item.hint}</p>
-                    )}
-                    {item.id !== 'br' && residual > 0.3 ? (
-                      <p>El rectángulo la mueve {residual.toFixed(1)} mm. Ir aquí va al rectángulo.</p>
-                    ) : item.id === 'br' && !brManual && calibration ? (
-                      <p>
-                        {calibration.straighten_deg > 0.05 ? `Enderezada ${calibration.straighten_deg.toFixed(1)}°. ` : ''}
-                        Ir aquí va a este punto.
-                      </p>
-                    ) : item.id !== 'br' && !corners[item.id] ? (
-                      <p>{item.hint}</p>
-                    ) : null}
-                    {item.id === 'br' && brManual ? (
-                      <button type="button" className="admin-text-btn" onClick={clearBr}>
-                        Calcular de nuevo
-                      </button>
-                    ) : null}
-                  </div>
-                  <div className="admin-corner-actions">
-                    <button type="button" className="admin-press" disabled={!robot || armBusy} onClick={() => void teach(item.id)}>
-                      <Crosshair size={16} aria-hidden="true" />
-                      Tomar posición
-                    </button>
-                    <button
-                      type="button"
-                      className="admin-press"
-                      disabled={armBusy || (item.id === 'br' ? !sheet : !corners[item.id] && !sheet)}
-                      onClick={() => void go(item.id)}
-                    >
-                      {moving === item.id ? <Loader2 size={16} className="admin-spin" aria-hidden="true" /> : <Navigation size={16} aria-hidden="true" />}
-                      Ir aquí
-                    </button>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        </section>
-
-        <section className="admin-card admin-card--wide admin-calib">
-          <div className="admin-calib-map">
-            <ReachMap calibration={calibration} corners={corners} live={live} />
-          </div>
-          <div className="admin-calib-side">
-            <header className="admin-tile-head">
-              <span className="admin-tile-icon" aria-hidden="true">
-                <LocateFixed size={18} />
-              </span>
-              <div>
-                <h3>Comprobar</h3>
-                <p>El rectángulo claro es el retrato, centrado en la hoja.</p>
-              </div>
-            </header>
-            {calibration ? (
-              <>
-                <p className="admin-calib-size">
-                  {Math.round(calibration.width_mm)} × {Math.round(calibration.height_mm)} mm
-                  <span>
-                    {calibration.orientation}
-                    {calibration.paper ? `, ${calibration.paper.matches ? 'es' : 'parece'} ${calibration.paper.label}` : ''}
-                    {calibration.straighten_deg > 0.05 ? `, enderezada ${calibration.straighten_deg.toFixed(1)}°` : ''}
-                  </span>
-                </p>
-                <p className="admin-card-note">
-                  El retrato ocupa {Math.round(calibration.draw_width_mm)} × {Math.round(calibration.draw_height_mm)} mm,
-                  centrado y con {booth.margin_mm} mm de aire. En el mapa es el rectángulo claro.
-                  {calibration.shift_mm > 0.5 && !calibration.manual_br
-                    ? ' El punto hueco es lo que tomaste; el lleno es el rectángulo.'
-                    : ''}
-                </p>
-              </>
-            ) : (
-              <p className="admin-card-note">
-                {sheet ? 'Calculando la hoja…' : 'Toma o escribe tres esquinas para ver la hoja.'}
-              </p>
-            )}
-            {shapeError && <p className="admin-alert">{shapeError}</p>}
-            {problems.map((problem) => (
-              <p key={problem} className="admin-alert">
-                {problem}
-              </p>
+        )}
+        {panel === 'fields' ? (
+          <div className="calib-fields">
+            {(['x', 'y', 'z'] as const).map((axis) => (
+              <label key={axis}>
+                {axis.toUpperCase()} (mm)
+                <input
+                  inputMode="decimal"
+                  value={fields[axis]}
+                  aria-label={`${axis.toUpperCase()} de ${CORNERS[id].label}`}
+                  onChange={(event) => editCorner(id, axis, event.target.value)}
+                />
+              </label>
             ))}
-            {calibration?.warnings.map((warning) => (
-              <p key={warning} className="admin-note">
-                {warning}
-              </p>
-            ))}
-            <div className="admin-card-actions">
-              <button type="button" className="admin-press" disabled={!sheet || armBusy} onClick={() => void go('center')}>
-                <LocateFixed size={16} aria-hidden="true" />
-                {moving === 'center' ? 'Yendo…' : 'Ir al centro'}
-              </button>
-              <button
-                type="button"
-                className="admin-press"
-                disabled={armBusy || saving || marking || !sheet}
-                title="Recorre las cuatro esquinas que se ven aquí, con el lápiz arriba."
-                onClick={() => void tracePerimeter()}
-              >
-                <Route size={16} aria-hidden="true" />
-                {tracing ? 'Recorriendo…' : 'Recorrer el perímetro'}
-              </button>
-              <button
-                type="button"
-                className="admin-press"
-                disabled={armBusy || saving || testing || marking || !sheet}
-                title="Escribe SYSCOM en el centro de la hoja, con el lápiz abajo."
-                onClick={() => void drawTest()}
-              >
-                <PenLine size={16} aria-hidden="true" />
-                {testing || busy ? 'Dibujando…' : 'Dibujar prueba'}
-              </button>
-            </div>
           </div>
-        </section>
+        ) : (
+          <SheetFigure corners={corners} brManual={brManual} active={id} calibration={calibration} />
+        )}
+        <div className="calib-actions">
+          {back && (
+            <button type="button" onClick={() => open(back)}>
+              Atrás
+            </button>
+          )}
+          <button
+            type="button"
+            className={taken ? '' : 'is-main'}
+            disabled={!robot || armBusy}
+            onClick={() => void teach(id)}
+          >
+            {taken ? 'Tomar de nuevo' : 'Tomar esta esquina'}
+          </button>
+          {taken && (
+            <button type="button" className="is-main" onClick={() => open(NEXT[id])}>
+              Siguiente
+            </button>
+          )}
+        </div>
+        <div className="calib-links">
+          <button type="button" aria-expanded={panel === 'fields'} onClick={() => toggle('fields')}>
+            {panel === 'fields' ? 'Ver la hoja' : 'Escribir las medidas a mano'}
+          </button>
+          <button
+            type="button"
+            disabled={!robot || armBusy || (id === 'br' ? !sheet : !corners[id])}
+            onClick={() => void go(id)}
+          >
+            {moving === id ? 'Yendo…' : 'Ir a esta esquina'}
+          </button>
+          {id === 'br' && brManual && (
+            <button
+              type="button"
+              onClick={() => {
+                clearBr()
+                open('check')
+              }}
+            >
+              Calcularla de nuevo
+            </button>
+          )}
+        </div>
+      </>
+    )
+  }
 
-        {papers.length > 0 && (
-          <section className="admin-card admin-card--wide">
-            <header className="admin-tile-head">
-              <span className="admin-tile-icon" aria-hidden="true">
-                <RectangleHorizontal size={18} />
-              </span>
-              <div>
-                <h3>Tamaño de hoja</h3>
-                <p>El marco se centra en las esquinas que ya enseñaste.</p>
-              </div>
-            </header>
+  function checkStep(form: NonNullable<typeof booth>) {
+    const paper = calibration?.paper
+    const title = !sheet
+      ? 'Faltan esquinas por tomar'
+      : calibration
+        ? `La hoja mide ${Math.round(calibration.width_mm)} × ${Math.round(calibration.height_mm)} mm${
+            paper ? `, ${paper.matches ? 'es' : 'parece'} ${paper.label}` : ''
+          }`
+        : shapeError
+          ? 'Las esquinas no forman una hoja'
+          : 'Calculando la hoja…'
+    return (
+      <>
+        <h2>{title}</h2>
+        <p>
+          {sheet
+            ? 'Recorre el borde con la pluma arriba. Si coincide con el papel, guarda.'
+            : 'Toma o escribe las tres esquinas para ver la hoja.'}
+        </p>
+        {[shapeError, ...problems].filter(Boolean).map((problem) => (
+          <p key={problem} className="calib-error" role="alert">
+            {problem}
+          </p>
+        ))}
+        {calibration?.warnings.map((warning) => (
+          <p key={warning} className="calib-warn">
+            {warning}
+          </p>
+        ))}
+        {panel === 'paper' ? (
+          <div className="calib-panel">
             <SheetPicker
               papers={papers}
-              selectedId={booth.sheet}
+              selectedId={form.sheet}
               onSelect={(id) => patch('sheet', id)}
               onMark={() => void markSheet()}
               marking={marking}
               markDisabled={busy || saving || !sheet || !robot}
             />
-            {calibration?.paper && booth.sheet !== calibration.paper.id ? (
-              <p className="admin-note">
-                Lo medido {calibration.paper.matches ? 'es' : 'parece'} {calibration.paper.label}. Las esquinas mandan en el tamaño.
-              </p>
-            ) : null}
-          </section>
+          </div>
+        ) : panel === 'reach' ? (
+          <div className="calib-reach">
+            <ReachMap calibration={calibration} corners={corners} live={live} />
+          </div>
+        ) : (
+          <SheetFigure corners={corners} brManual={brManual} active={null} calibration={calibration} />
         )}
-
-        <div className="admin-config-save">
-          {blocked && <span className="admin-card-hint">{sheet ? 'Corrige la hoja para guardar' : 'Faltan esquinas por enseñar'}</span>}
-          <button type="submit" className="admin-press admin-press--primary" disabled={busy || saving || blocked}>
+        {calibration && !panel && (
+          <p className="calib-size">
+            Retrato de {Math.round(calibration.draw_width_mm)} × {Math.round(calibration.draw_height_mm)} mm, con{' '}
+            {form.margin_mm} mm de margen.
+            {calibration.straighten_deg > 0.05 ? ` Hoja enderezada ${calibration.straighten_deg.toFixed(1)}°.` : ''}
+          </p>
+        )}
+        <div className="calib-actions">
+          <button
+            type="button"
+            disabled={!robot || armBusy || saving || marking || tracing || !sheet}
+            onClick={() => void tracePerimeter()}
+          >
+            {tracing ? 'Recorriendo…' : 'Recorrer el borde'}
+          </button>
+          <button
+            type="button"
+            title="Escribe SYSCOM en el centro de la hoja, con la pluma abajo."
+            disabled={!robot || armBusy || saving || testing || marking || !sheet}
+            onClick={() => void drawTest()}
+          >
+            {testing || busy ? 'Dibujando…' : 'Dibujar prueba'}
+          </button>
+          <button type="button" className="is-main" disabled={busy || saving || blocked} onClick={() => void saveBooth()}>
+            {saving && <Loader2 size={18} className="admin-spin" aria-hidden="true" />}
             {saving ? 'Guardando…' : 'Guardar calibración'}
           </button>
         </div>
-      </form>
-      <StackCard status={status} actions={actions} />
-    </div>
-  )
-}
+        <div className="calib-links">
+          <button type="button" disabled={!robot || !sheet || armBusy} onClick={() => void go('center')}>
+            {moving === 'center' ? 'Yendo…' : 'Ir al centro'}
+          </button>
+          {papers.length > 0 && (
+            <button type="button" aria-expanded={panel === 'paper'} onClick={() => toggle('paper')}>
+              {panel === 'paper' ? 'Ver la hoja' : 'Cambiar tamaño de hoja'}
+            </button>
+          )}
+          <button type="button" aria-expanded={panel === 'reach'} onClick={() => toggle('reach')}>
+            {panel === 'reach' ? 'Ver la hoja' : 'Ver alcance del brazo'}
+          </button>
+          <button type="button" disabled={!sheet} onClick={() => open('br')}>
+            Corregir la cuarta esquina
+          </button>
+        </div>
+      </>
+    )
+  }
 
-function Coords({ values, j4 }: { values: number[]; j4?: number }) {
-  const cells = [
-    ['X', values[0]],
-    ['Y', values[1]],
-    ['Z', values[2]],
-    ['J4', j4],
-  ] as const
   return (
-    <div className="admin-coords">
-      {cells.map(([label, value]) => (
-        <span key={label} className={`admin-coord admin-coord--${label === 'J4' ? 'r' : label.toLowerCase()}`}>
-          <b>{label}</b>
-          {typeof value === 'number' ? value.toFixed(2) : '—'}
-        </span>
-      ))}
+    <div className="calib">
+      <nav ref={steps} className="calib-steps" aria-label="Pasos de la calibración">
+        {STEPS.map(({ id, label }, index) => {
+          const on = id === step || (id === 'check' && step === 'br')
+          return (
+            <button
+              key={id}
+              type="button"
+              className={on ? 'is-on' : ''}
+              aria-current={on ? 'step' : undefined}
+              aria-label={`${index + 1}. ${label}${done(id) ? ', listo' : ''}`}
+              onClick={() => open(id)}
+            >
+              {done(id) ? <Check size={17} aria-hidden="true" /> : <b>{index + 1}</b>}
+              <span>{label}</span>
+            </button>
+          )
+        })}
+      </nav>
+      <div className="calib-work">
+        {!robot && (
+          <p className="calib-warn">
+            El robot es simulado: aquí no se mueve el brazo. Puedes escribir las medidas a mano para ver la guía.
+          </p>
+        )}
+        {corner ? cornerStep(corner) : step === 'check' ? checkStep(booth) : <StackCard status={status} actions={actions} />}
+      </div>
+      <TipPad
+        pose={live}
+        angle={liveJ4}
+        size={size}
+        onSize={setSize}
+        j4={booth.j4}
+        onJ4={(value) => patch('j4', value)}
+        onJ4Done={() => void holdJ4().catch(() => undefined)}
+        onTakeJ4={() => void takeJ4()}
+        onNudge={(axis) => void nudge(axis)}
+        locked={!robot}
+        disabled={!robot || armBusy}
+      />
     </div>
   )
 }
