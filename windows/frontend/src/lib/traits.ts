@@ -25,7 +25,7 @@ const SLOTS: Record<string, TraitSlot[]> = {
   mono: ['neck'],
   flor: ['hair'],
   aretes: ['ears'],
-  diadema: ['hair'],
+  diadema: ['hair', 'head'],
 }
 
 export function traitSlots(id: string): TraitSlot[] {

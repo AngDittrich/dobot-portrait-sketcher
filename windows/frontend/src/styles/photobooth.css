@@ -969,7 +969,7 @@
 
 /* Muestra con lo elegido encima, sobre hoja blanca. */
 .booth-style-photo--example {
-  aspect-ratio: 1;
+  aspect-ratio: 3 / 4;
   background: #fff;
 }
 

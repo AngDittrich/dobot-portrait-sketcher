@@ -92,7 +92,7 @@ Wizard de una sola pantalla, sin scroll. Estados en `src/hooks/usePhotobooth.ts`
 1. `attract` — el robot saluda (`assets/robot/dobotsayinghello.webp`) y el botón COMENZAR.
 2. `camera` → `countdown` → `capture` — visor y cuenta regresiva.
 3. `review` — se muestra la foto. TOMAR OTRA vuelve a `camera`. ME GUSTA sigue. Todavía no se llama a la IA.
-4. `style` — estilo de dibujo (retrato o anime; retrato viene marcado), más Profesión y Accesorios, un id por grupo. En grande va un ejemplo (`StyleExample.tsx`: la muestra con lo elegido encima), que no gasta consulta. VER MI DIBUJO es el único momento de `POST /api/sketch`. La IA entrega los dos estilos en una sola imagen, que se corta en dos (`split_pair`).
+4. `style` — estilo de dibujo (retrato o anime; retrato viene marcado), más Profesión y Accesorios, un id por grupo. En grande va un ejemplo (`StyleExample.tsx`: dibujos que ya hizo la IA, en `public/ejemplos`; se piden con `generar_ejemplos.bat`), que no gasta consulta. VER MI DIBUJO es el único momento de `POST /api/sketch`. La IA entrega los dos estilos en una sola imagen, que se corta en dos (`split_pair`).
 5. `reveal` — la foto entra en iris y se transforma a sketch.
 6. `style` otra vez — en lugar del ejemplo se ve el retrato ya hecho. Solo se cambia entre retrato y anime, sin otra consulta; los rasgos ya no se tocan. TOMAR OTRA (vuelve a `camera`) y ¡SÍ!.
 7. `drawing` (3 s, `assets/robot/dobotidlemarker.webp`) → `thanks` (`assets/robot/dobot-giving-drawing-2-person.webp`): "LISTO. TOMA TU DIBUJO." y "SYSCOM agradece tu visita." Vuelve solo a `attract`.
