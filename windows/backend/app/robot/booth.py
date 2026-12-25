@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -19,7 +20,20 @@ from app.robot.frame import Frame, FrameError
 
 PATH = Path(__file__).resolve().parents[4] / "data" / "robot.json"
 
+# IP de fábrica del puerto LAN1 del MG400.
+DEFAULT_HOST = "192.168.1.6"
+
 logger = logging.getLogger("robot")
+
+
+def simulated_only() -> bool:
+    """La cabina se abrió para practicar: no toca el brazo ni su calibración."""
+    return os.environ.get("ROBOT_SIMULADO") == "1"
+
+
+def saved_path() -> Path:
+    """Lo que se practica en el simulador no debe llegar al robot real."""
+    return PATH.with_name("robot_simulado.json") if simulated_only() else PATH
 
 
 class BoothError(ValueError):
@@ -64,10 +78,11 @@ class Booth:
 
 def load_booth() -> dict | None:
     """El archivo guardado, o None si la cabina todavía sale del `.env`."""
-    if not PATH.exists():
+    path = saved_path()
+    if not path.exists():
         return None
     try:
-        raw = json.loads(PATH.read_text(encoding="utf-8"))
+        raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise BoothError(f"robot.json no se pudo leer: {exc}") from exc
     if not isinstance(raw, dict):
@@ -80,8 +95,9 @@ def load_booth() -> dict | None:
 
 
 def write_booth(booth: Booth) -> None:
-    PATH.parent.mkdir(parents=True, exist_ok=True)
-    PATH.write_text(json.dumps(booth.as_dict(), indent=2) + "\n", encoding="utf-8")
+    path = saved_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(booth.as_dict(), indent=2) + "\n", encoding="utf-8")
 
 
 def parse_corners(raw: object) -> dict | None:
@@ -174,6 +190,7 @@ def booth_from_client(robot: RobotClient) -> dict:
         except BoothError:
             saved = {}
         saved.setdefault("backend", "mock")
+        saved.setdefault("host", DEFAULT_HOST)
         return saved
     frame = getattr(robot, "frame", None)
     return {

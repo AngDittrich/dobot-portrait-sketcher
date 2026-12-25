@@ -56,6 +56,7 @@ from app.robot.booth import (  # noqa: E402
     client_from_booth,
     load_booth,
     parse_booth,
+    simulated_only,
     write_booth,
 )
 from app.robot.client import (  # noqa: E402
@@ -125,7 +126,7 @@ except BoothError:
     _saved_booth = None
 # ROBOT_SIMULADO=1 gana a la calibración guardada: con él nunca se abre un
 # socket al brazo, aunque robot.json apunte al real.
-if os.environ.get("ROBOT_SIMULADO") == "1":
+if simulated_only():
     robot = MockRobotClient()
 elif _saved_booth:
     try:
@@ -939,6 +940,9 @@ def admin_settings(
         booth = parse_booth(body)
     except BoothError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if simulated_only():
+        # Desde aquí tampoco se abre un socket al brazo, aunque elijan MG400.
+        booth.backend = "mock"
     stack = None
     if booth.backend == "mg400":
         # Las esquinas nuevas se tomaron sobre la pila de ahora, no la de antes.

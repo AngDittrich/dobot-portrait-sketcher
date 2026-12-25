@@ -171,6 +171,13 @@ Con todo eso, el retrato completo (847 órdenes, 110 trazos) se dibujó **entero
 primera vez** sin cortarse; el tiempo sigue por encima de los 150 s y es lo que
 se está afinando.
 
+### Abrir la cabina
+
+- `iniciar_cabina.bat`: robot simulado. Lo que se guarda ahí queda en
+  `data/robot_simulado.json` y no toca la calibración real.
+- `iniciar_robot_real.bat`: pide la IP del MG400, revisa el enlace sin mover el
+  brazo y abre la cabina. Si faltan las esquinas, abre en Calibración.
+
 ### La pila de hojas
 
 Cada retrato se lleva una hoja y el papel baja ese grueso. En **Admin →

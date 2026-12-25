@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-title Cabina de retratos (robot simulado)
+if "%~1"=="--robot" (title Cabina de retratos - ROBOT REAL) else (title Cabina de retratos - robot simulado)
 cd /d "%~dp0windows\backend"
 if exist .venv\instalado.txt goto listo
 
@@ -16,7 +16,7 @@ echo ok> .venv\instalado.txt
 if not exist .env copy .env.example .env >nul
 .venv\Scripts\python download_models.py yunet u2netp face_landmarker
 if errorlevel 1 echo Aviso: falto un modelo. La cabina abre, pero el retrato puede salir peor.
-.venv\Scripts\python tools\iniciar_cabina.py
+.venv\Scripts\python tools\iniciar_cabina.py %*
 goto fin
 
 :sin_python

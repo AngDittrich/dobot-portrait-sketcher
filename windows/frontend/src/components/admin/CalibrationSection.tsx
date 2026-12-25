@@ -290,7 +290,7 @@ export function CalibrationSection({
 
   // Sin la respuesta del cálculo todavía no se sabe si la hoja cabe en el alcance.
   const blocked = robot && (!sheet || !previewReady || Boolean(shapeError) || problems.length > 0)
-  const armBusy = busy || stepping || Boolean(moving)
+  const armBusy = busy || stepping || Boolean(moving) || tracing || marking || testing
   // Al entrar se abre la primera esquina que falta.
   const missing = (['tl', 'tr', 'bl'] as const).find((id) => !corners[id])
   const step: StepId = chosen ?? missing ?? 'check'
@@ -459,7 +459,7 @@ export function CalibrationSection({
           >
             {testing || busy ? 'Dibujando…' : 'Dibujar prueba'}
           </button>
-          <button type="button" className="is-main" disabled={busy || saving || blocked} onClick={() => void saveBooth()}>
+          <button type="button" className="is-main" disabled={armBusy || saving || blocked} onClick={() => void saveBooth()}>
             {saving && <Loader2 size={18} className="admin-spin" aria-hidden="true" />}
             {saving ? 'Guardando…' : 'Guardar calibración'}
           </button>
