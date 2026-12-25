@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
 import type { RobotJob } from '../../hooks/usePhotobooth'
 import type { SketchStroke } from '../../lib/sketch'
@@ -7,7 +6,7 @@ import { SketchCanvas } from './SketchCanvas'
 
 /**
  * El Dobot dibuja. La orden real sale de usePhotobooth.accept
- * (POST /api/jobs). RobotStatus muestra el progreso del backend y la hoja
+ * (POST /api/jobs). RobotStatus muestra el avance y lo que falta, y la hoja
  * se va llenando con los mismos trazos que el brazo está recorriendo.
  */
 
@@ -18,27 +17,17 @@ interface DrawingScreenProps {
   onCancel?: () => void
 }
 
-function clock(seconds: number): string {
-  const total = Math.max(0, Math.round(seconds))
-  const minutes = Math.floor(total / 60)
-  const rest = total % 60
-  return `${minutes}:${rest.toString().padStart(2, '0')}`
+const TITLES: Record<RobotJob['status'], string> = {
+  queued: 'El robot se está preparando',
+  drawing: 'El robot está dibujando tu retrato',
+  done: 'Tu retrato está listo',
+  error: 'El robot no pudo terminar el dibujo',
 }
 
 export function DrawingScreen({ job, sketch, strokes, onCancel }: DrawingScreenProps) {
   const drawing = job === null || job.status === 'queued' || job.status === 'drawing'
   const progress = job === null ? null : job.progress
 
-  const [elapsed, setElapsed] = useState(0)
-  useEffect(() => {
-    const started = performance.now()
-    const timer = window.setInterval(() => {
-      setElapsed((performance.now() - started) / 1000)
-    }, 1000)
-    return () => window.clearInterval(timer)
-  }, [])
-
-  const remaining = job ? job.etaSeconds - elapsed : null
 
   return (
     <motion.section
@@ -72,16 +61,9 @@ export function DrawingScreen({ job, sketch, strokes, onCancel }: DrawingScreenP
           transition={{ duration: 2.4, repeat: Infinity, ease: 'easeInOut' }}
         />
         <h1 className="booth-scene-title booth-dots">
-          {drawing ? 'El robot está dibujando tu imagen ahora' : 'Tu retrato está listo'}
+          {TITLES[job?.status ?? 'drawing']}
         </h1>
         <RobotStatus job={job} />
-        <p className="booth-clock">
-          <span>{clock(elapsed)}</span>
-          {drawing && remaining !== null && remaining > 0 && (
-            <span className="booth-clock-rest">faltan ~{clock(remaining)}</span>
-          )}
-          {!drawing && <span className="booth-clock-rest">terminado en {clock(elapsed)}</span>}
-        </p>
         {drawing && onCancel && (
           <button type="button" className="booth-cancel" onClick={onCancel}>
             Cancelar

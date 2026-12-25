@@ -153,7 +153,6 @@ export function PhotoboothApp({ onOpenAdmin }: { onOpenAdmin: () => void }) {
             <span className="booth-brand-divider" aria-hidden="true" />
             <span className="booth-product">Robot Dobot</span>
           </div>
-          <span className="booth-demo-note">Conectado al backend del robot</span>
           <AdminDesk onOpenAdmin={onOpenAdmin} />
         </div>
       </header>
