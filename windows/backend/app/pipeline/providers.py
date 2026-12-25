@@ -60,6 +60,8 @@ PAIR_RATIOS = ("3:2", "4:3", "16:9")
 PANEL_HEIGHT = 1200
 # Dónde se busca el corte entre los dos dibujos, en fracción del ancho.
 SPLIT_BAND = (0.38, 0.62)
+# Lo mismo cuando los dos dibujos se tocan (visto con bata y con moño).
+TOUCHING_BAND = (0.485, 0.515)
 # Una columna con tinta en más de esta parte del alto es una raya divisoria.
 DIVIDER_SHARE = 0.6
 
@@ -183,7 +185,7 @@ TRAIT_SLOTS = {
     "mono": ("neck",),
     "flor": ("hair",),
     "aretes": ("ears",),
-    "diadema": ("hair",),
+    "diadema": ("hair", "head"),
 }
 
 
@@ -496,6 +498,11 @@ def split_pair(png: bytes) -> tuple[np.ndarray, np.ndarray]:
         image[:, max(0, column - 3) : column + 4] = 255
         ink[:, max(0, column - 3) : column + 4] = 0
     columns = np.count_nonzero(ink[:, start:stop], axis=0)
+    if columns.min() > 0:
+        # Los hombros se tocan: no hay hueco. El modelo reparte bien las mitades,
+        # así que se corta junto al centro y no dentro de una de las personas.
+        start, stop = (int(width * share) for share in TOUCHING_BAND)
+        columns = np.count_nonzero(ink[:, start:stop], axis=0)
     lowest = np.flatnonzero(columns == columns.min())
     gaps = np.split(lowest, np.flatnonzero(np.diff(lowest) > 1) + 1)
     # A igual ancho gana el más cercano al centro.

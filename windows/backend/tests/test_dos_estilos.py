@@ -103,3 +103,14 @@ def test_sin_clave_queda_solo_el_de_respaldo(monkeypatch) -> None:
     assert razones[0][0] is None and "ningún proveedor" in razones[0][1]
     # El panel avisa al operador con esto, hasta que un retrato salga con IA.
     assert "ningún proveedor" in main.ai_health["problem"]
+
+
+def test_si_se_tocan_no_corta_dentro_de_una_persona() -> None:
+    # Con bata, el hombro cruza la mitad y el hueco más limpio queda en la manga.
+    hoja = np.full((ALTO, ANCHO, 3), 255, np.uint8)
+    for x0, x1 in ((40, 480), (780, 1220)):
+        cv2.ellipse(hoja, ((x0 + x1) // 2, 300), ((x1 - x0) // 2, 200), 0, 0, 360, (0, 0, 0), 5)
+    cv2.line(hoja, (260, 600), (1000, 600), (0, 0, 0), 5)
+    cv2.line(hoja, (600, 600), (600, 800), (0, 0, 0), 5)
+    uno, otro = providers.split_pair(_png(hoja))
+    assert abs(uno.shape[1] - otro.shape[1]) < 0.04 * (uno.shape[1] + otro.shape[1])
