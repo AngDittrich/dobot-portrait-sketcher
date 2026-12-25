@@ -967,10 +967,12 @@
   object-position: center;
 }
 
-/* Muestra con lo elegido encima, sobre hoja blanca. */
-.booth-style-photo--example {
-  aspect-ratio: 3 / 4;
+/* Ejemplo de lo elegido, completo y sobre hoja blanca. */
+.booth-style-photo--example,
+.booth-flow:has(.booth-style) .booth-style-photo--example {
   background: #fff;
+  object-fit: contain;
+  object-position: center;
 }
 
 /* Con el retrato hecho solo quedan los dos estilos. */
