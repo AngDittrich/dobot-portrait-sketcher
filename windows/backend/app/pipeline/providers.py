@@ -596,6 +596,22 @@ class Drawing:
     stages: dict[str, np.ndarray | bytes]
 
 
+def drawings_from_png(
+    png: bytes, meta: dict, stages: dict[str, np.ndarray | bytes], models_dir: Path | None = None
+) -> dict[str, Drawing]:
+    """La imagen del modelo, recién llegada o del archivo -> un dibujo por estilo."""
+    panels = dict(zip(STYLES, split_pair(png), strict=True))
+    face_model = (models_dir or (ROOT / "models")) / FACE_MODEL_NAME
+    return {
+        style: Drawing(
+            mask_from_drawing(panel),
+            {**meta, "style": style, "face_box": framing.find_face(panel, face_model)},
+            {**stages, "03-ia.png": png},
+        )
+        for style, panel in panels.items()
+    }
+
+
 def generate_drawings(
     image: np.ndarray,
     settings: Settings | None = None,
@@ -623,7 +639,6 @@ def generate_drawings(
         )
 
     reference, face_box = prepare_reference(image, models_dir=models_dir)
-    face_model = (models_dir or (ROOT / "models")) / FACE_MODEL_NAME
     errors: list[str] = []
     for name in order:
         if name == "local":
@@ -634,12 +649,11 @@ def generate_drawings(
                 continue
             try:
                 png, meta = _request_image(settings, model, reference, prompt)
-                panels = dict(zip(STYLES, split_pair(png), strict=True))
+                drawings = drawings_from_png(png, {}, {}, models_dir)
             except SketchProviderError as exc:
                 errors.append(str(exc))
                 continue
-            masks = {style: mask_from_drawing(panel) for style, panel in panels.items()}
-            _dump_debug(png, masks, reference, meta)
+            _dump_debug(png, {style: item.mask for style, item in drawings.items()}, reference, meta)
             meta["traits"] = [trait for trait in traits or [] if trait in TRAIT_LINES]
             meta["reference_sha"] = hashlib.sha256(reference.tobytes()).hexdigest()[:12]
             meta["size"] = f"{reference.shape[1]}x{reference.shape[0]}"
@@ -647,13 +661,8 @@ def generate_drawings(
             if face_box is not None:
                 x, y, w, h = (int(round(value)) for value in face_box)
                 cv2.rectangle(marked, (x, y), (x + w, y + h), (40, 70, 220), 2)
-            stages: dict[str, np.ndarray | bytes] = {"02-referencia.png": marked, "03-ia.png": png}
             return {
-                style: Drawing(
-                    masks[style],
-                    {**meta, "style": style, "face_box": framing.find_face(panel, face_model)},
-                    stages,
-                )
-                for style, panel in panels.items()
+                style: Drawing(item.mask, {**meta, **item.meta}, {"02-referencia.png": marked, **item.stages})
+                for style, item in drawings.items()
             }
     raise SketchProviderError("; ".join(errors) or "sin proveedores")

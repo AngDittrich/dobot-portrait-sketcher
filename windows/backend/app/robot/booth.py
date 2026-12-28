@@ -100,14 +100,14 @@ def write_booth(booth: Booth) -> None:
     path.write_text(json.dumps(booth.as_dict(), indent=2) + "\n", encoding="utf-8")
 
 
-def parse_corners(raw: object) -> dict | None:
+def parse_corners(raw: object, sheet: str = "") -> dict | None:
     """Esquinas enseñadas, ya revisadas. None si todavía no se enseñaron."""
     if raw is None:
         return None
     if not isinstance(raw, dict):
         raise BoothError("las esquinas no tienen el formato esperado")
     try:
-        frame = Frame.from_dict(raw)
+        frame = Frame.from_dict({"sheet": sheet, **raw})
     except FrameError as exc:
         raise BoothError(str(exc)) from exc
     errors, _ = frame_ops.reach_report(frame)
@@ -131,7 +131,7 @@ def parse_booth(payload: dict) -> Booth:
         raise BoothError("el margen va de 0 a 40 mm")
     hoja = str(payload.get("sheet") or sheet_ops.DEFAULT).strip().lower()
     if not sheet_ops.known(hoja):
-        raise BoothError("esa hoja no existe: elige A6, A5, media carta, A4 o carta")
+        raise BoothError("esa hoja no existe: elige A6, A5, media carta, A4, carta o libre")
     j4 = _float(payload.get("j4", -50.0), "J4")
     if j4 < -170 or j4 > 170:
         raise BoothError("J4 va de -170 a 170")
@@ -143,7 +143,7 @@ def parse_booth(payload: dict) -> Booth:
         tool=_int(payload.get("tool", 0), 0, 9, "herramienta"),
         speed_factor=_int(payload.get("speed_factor", 20), 1, 100, "velocidad del dibujo"),
         cp_draw=_int(payload.get("cp_draw", 0), 0, 100, "CP"),
-        corners=parse_corners(payload.get("corners")),
+        corners=parse_corners(payload.get("corners"), hoja),
         lift_mm=lift,
         margin_mm=margin,
         sheet=hoja,

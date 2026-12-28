@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { AdminArea } from './components/admin/AdminArea'
 import { PhotoboothApp } from './components/photobooth/PhotoboothApp'
 import { useRoute } from './hooks/useRoute'
+import { REMOTE } from './lib/remote'
 import './styles/photobooth.css'
 import './styles/admin.css'
 import './styles/calibration.css'
@@ -20,12 +21,14 @@ function App() {
 
   // Cualquier otra ruta (typos, enlaces viejos) cae en la cabina.
   useEffect(() => {
-    if (path !== '/' && !isAdmin) navigate('/', { replace: true })
+    if (REMOTE && !isAdmin) navigate('/admin/control', { replace: true })
+    else if (path !== '/' && !isAdmin) navigate('/', { replace: true })
   }, [path, isAdmin, navigate])
 
   return (
     <>
-      <PhotoboothApp onOpenAdmin={() => navigate('/admin')} />
+      {/* Desde otro equipo solo se abre el panel: la cabina es de la PC. */}
+      {!REMOTE && <PhotoboothApp onOpenAdmin={() => navigate('/admin')} />}
       {isAdmin && <AdminArea path={path} navigate={navigate} />}
     </>
   )

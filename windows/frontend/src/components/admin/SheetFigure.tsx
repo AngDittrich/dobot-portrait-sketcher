@@ -1,7 +1,7 @@
-import type { Calibration, Corners } from '../../lib/api'
-import type { CornerKey } from './boothDraft'
+import type { AdminSheet, Calibration, CornerId } from '../../lib/api'
+import type { Taken } from './boothDraft'
 
-/** Marco del dibujo; la hoja se acomoda adentro con su proporción medida. */
+/** Marco del dibujo; la hoja se acomoda adentro con la proporción del papel. */
 const VIEW = { width: 700, height: 330 }
 const BOX = { width: 430, height: 262 }
 const KEYS = ['tl', 'tr', 'bl', 'br'] as const
@@ -15,16 +15,16 @@ const NAMES = {
 /** La hoja de frente: qué esquinas ya están, cuál toca y dónde cae el retrato. */
 export function SheetFigure({
   corners,
-  brManual,
+  paper,
   active,
   calibration,
 }: {
-  corners: Partial<Corners>
-  brManual: boolean
-  active: CornerKey | null
+  corners: Taken
+  paper?: AdminSheet
+  active: CornerId | null
   calibration: Calibration | null
 }) {
-  const ratio = calibration ? calibration.width_mm / calibration.height_mm : 279 / 216
+  const ratio = calibration ? calibration.width_mm / calibration.height_mm : paper?.width_mm ? paper.width_mm / paper.height_mm : 279 / 216
   const width = Math.min(BOX.width, BOX.height * ratio)
   const height = width / ratio
   const left = (VIEW.width - width) / 2
@@ -36,9 +36,9 @@ export function SheetFigure({
   const drawWidth = calibration ? (calibration.draw_width_mm / calibration.width_mm) * width : 0
   const drawHeight = calibration ? (calibration.draw_height_mm / calibration.height_mm) * height : 0
 
-  function note(id: CornerKey): string {
+  function note(id: (typeof KEYS)[number]): string {
     if (id === active) return 'Aquí va la punta'
-    if (id === 'br' && !brManual) return 'Esta se calcula sola'
+    if (id === 'br') return 'Se calcula sola'
     return corners[id] ? 'Tomada' : 'Falta'
   }
 
@@ -69,7 +69,7 @@ export function SheetFigure({
         const onLeft = id === 'tl' || id === 'bl'
         const onTop = id === 'tl' || id === 'tr'
         const now = id === active
-        const set = id === 'br' ? brManual : Boolean(corners[id])
+        const set = id !== 'br' && Boolean(corners[id])
         return (
           <g key={id} className={now ? 'is-now' : set ? 'is-set' : ''}>
             {now && <circle className="calib-figure-ring" cx={x} cy={y} r={20} />}

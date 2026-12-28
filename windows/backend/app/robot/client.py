@@ -103,6 +103,23 @@ PAD_LEAD_S = 0.2
 # como MovL, cierra el puerto del controlador.
 PAD_POSE_MIN_MM = 50.0
 
+# Movimiento sostenido de Calibración (modo Continuo): el brazo avanza mientras
+# llegan órdenes. Cada una es corta y no sale hasta que la punta casi alcanza a
+# la anterior; así, al soltar o si se corta la red, solo queda este tiempo de
+# recorrido. No depende de Stop(), que el MG400 real contesta con -10000.
+HOLD_STEP_S = 0.15
+HOLD_LEAD_S = 0.15
+HOLD_SPEED_MAX = 20.0
+# Bajando va más lento: la punta puede llegar al papel con el botón apretado.
+HOLD_LOWER_MAX = 5.0
+HOLD_FACTOR = 20
+HOLD_STUCK_S = 2.0
+HOLD_AXES = {
+    f"{name}{sign}": (index, 1 if sign == "+" else -1)
+    for index, name in enumerate(("X", "Y", "Z"))
+    for sign in "+-"
+}
+
 
 def effective_speed_mm_s(
     distance_mm: float,
@@ -205,6 +222,16 @@ def _recorte_alcance(
     if origen >= REACH_MAX_MM - 1.0:
         return None
     return _corte_circulo(x0, y0, x1, y1, REACH_MAX_MM)
+
+
+def _hold_reach(x0: float, y0: float, x1: float, y1: float) -> tuple[float, float] | None:
+    """Como `_recorte_alcance`, pero deja volver si la punta ya está fuera del anillo."""
+    from app.robot.frame import REACH_MAX_MM, REACH_MIN_MM
+
+    before, after = math.hypot(x0, y0), math.hypot(x1, y1)
+    if (before < REACH_MIN_MM and after > before) or (before > REACH_MAX_MM and after < before):
+        return (x1, y1)
+    return _recorte_alcance(x0, y0, x1, y1)
 
 
 def _corte_circulo(
@@ -457,6 +484,11 @@ class MG400Client(RobotClient):
         self._pad_factor_set = False
         self._pad_target: tuple[float, float, float] | None = None
         self._pad_due: float | None = None
+        # Gesto del modo Continuo: el que se está atendiendo y el que ya se soltó.
+        self._hold_id: int | None = None
+        self._hold_dead: int | None = None
+        self._hold_target: tuple[float, float, float] | None = None
+        self._hold_due = 0.0
         self.arrival_tolerance_mm = arrival_tolerance_mm
         self.arrival_poll_s = arrival_poll_s
         self.arrival_extra_s = arrival_extra_s
@@ -915,6 +947,96 @@ class MG400Client(RobotClient):
         self._pad_target = None
         self._pad_due = None
         return await self.ask("Stop()", move=True)
+
+    async def _hold_gap(self) -> float | None:
+        """Lo que le falta a la punta para el último destino. El giro cuenta como mm."""
+        pose = self._streamed_pose() or await self._read_pose()
+        if pose is None or self._hold_target is None:
+            return None
+        x, y, z = self._hold_target
+        giro = abs(_wrap(pose[3] - self.r_for(x, y)))
+        return max(math.dist(pose[:3], self._hold_target), giro)
+
+    async def hold_step(self, axis: str, speed: float, gesture: int) -> str | None:
+        """Un tramo corto del modo Continuo. None si ya se soltó o no hay a dónde ir.
+
+        `speed` va en mm/s. `gesture` distingue cada vez que
+        se aprieta: una orden que llega después de soltar no mueve el brazo.
+        """
+        from app.robot.mg400 import MG400Error
+
+        index, sign = HOLD_AXES[axis]
+        rate = min(HOLD_SPEED_MAX, max(1.0, float(speed)))
+        if axis == "Z-":
+            rate = min(rate, HOLD_LOWER_MAX)
+        if gesture == self._hold_dead:
+            return None
+        if gesture != self._hold_id:
+            self._hold_id = gesture
+            self._hold_target = None
+            self.clear_pad_j4()
+            await self.prepare_motion(HOLD_FACTOR)
+            # El mando deja el global en 100 sin avisar al caché de prepare.
+            await self._dash(f"SpeedFactor({HOLD_FACTOR})")
+            pose = await self._read_pose()
+            if pose is None or math.hypot(pose[0], pose[1]) < PAD_POSE_MIN_MM:
+                self._hold_id = None
+                raise MG400Error("no se pudo leer la posición de la punta")
+            self._hold_target = (pose[0], pose[1], pose[2])
+            self._hold_due = 0.0
+        else:
+            limit = time.monotonic() + HOLD_STUCK_S
+            closest = math.inf
+            while gesture != self._hold_dead:
+                gap = await self._hold_gap()
+                now = time.monotonic()
+                if gap is not None and gap < closest - 0.05:
+                    closest = gap
+                    limit = now + HOLD_STUCK_S
+                if gap is not None and gap <= rate * HOLD_LEAD_S and now >= self._hold_due:
+                    break
+                if now > limit:
+                    self._hold_id = None
+                    # La siguiente vez vuelve a limpiar la alarma y a reanudar la cola.
+                    self._prepared_rate = None
+                    raise MG400Error("el brazo dejó de avanzar: puede ser un límite o una alarma")
+                await asyncio.sleep(0.01)
+        base = self._hold_target
+        if gesture == self._hold_dead or base is None:
+            return None
+        size = sign * rate * HOLD_STEP_S
+        target = list(base)
+        target[index] += size
+        if index < 2:
+            inside = _hold_reach(base[0], base[1], target[0], target[1])
+            if inside is None:
+                await asyncio.sleep(0.1)
+                return None
+            target[0], target[1] = inside
+        # Un poco más rápido que el paso pedido: el ritmo lo pone la espera.
+        percent = math.ceil(rate * 1.25 / (PAD_SPEED_MM_S * HOLD_FACTOR / 100.0) * 100.0)
+        x, y, z = (_nonzero(value) for value in target)
+        command = self._movl(x, y, z, 0.0, percent, 100)
+        self._hold_target = (x, y, z)
+        self._hold_due = max(self._hold_due, time.monotonic()) + abs(size) / rate
+        try:
+            await self._move(command)
+        except Exception:
+            self._hold_id = None
+            self._prepared_rate = None
+            raise
+        return command
+
+    async def hold_stop(self, gesture: int) -> None:
+        """Suelta el gesto y espera a que la punta quede quieta."""
+        self._hold_dead = gesture
+        if self._hold_id == gesture:
+            limit = time.monotonic() + 1.5
+            while time.monotonic() < limit:
+                gap = await self._hold_gap()
+                if gap is None or gap < 0.05:
+                    break
+                await asyncio.sleep(0.03)
 
     async def _dash(self, command: str) -> None:
         if getattr(self._link, "dashboard", None) is None:

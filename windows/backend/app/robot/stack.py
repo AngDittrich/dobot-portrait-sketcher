@@ -122,7 +122,8 @@ def plane_z(frame: Frame, x: float, y: float) -> float:
     a, b = (dx * vy - dy * vx) / det, (ux * dy - uy * dx) / det
     if not (-0.05 <= a <= 1.05 and -0.05 <= b <= 1.05):
         raise StackError("la punta está fuera de la hoja: llévala encima y toca el papel")
-    return frame.tl.z + a * uz + b * vz
+    twist = frame.tl.z + frame.br.z - frame.tr.z - frame.bl.z
+    return frame.tl.z + a * uz + b * vz + a * b * twist
 
 
 def retaught(stack: Stack, before: Frame | None, after: Frame | None) -> Stack:
@@ -152,7 +153,7 @@ def same_corners(left: Frame | None, right: Frame | None) -> bool:
         return left is right
     return all(
         abs(getattr(getattr(left, name), axis) - getattr(getattr(right, name), axis)) <= SAME_MM
-        for name in ("tl", "tr", "bl")
+        for name in ("tl", "tr", "bl", "br")
         for axis in ("x", "y", "z")
     )
 

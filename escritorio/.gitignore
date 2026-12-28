@@ -1,0 +1,5 @@
+node_modules/
+
+# Lo que generan `npm run pantalla` y `npm run programa`
+www/
+dist/

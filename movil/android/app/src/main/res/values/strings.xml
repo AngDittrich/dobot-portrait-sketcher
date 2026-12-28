@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Control MG400</string>
+    <string name="title_activity_main">Control MG400</string>
+    <string name="package_name">com.syscom.mg400.control</string>
+    <string name="custom_url_scheme">com.syscom.mg400.control</string>
+</resources>

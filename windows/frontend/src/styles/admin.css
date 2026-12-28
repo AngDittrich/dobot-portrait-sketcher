@@ -80,8 +80,14 @@
   box-sizing: border-box;
 }
 
+/* Desde el celular no hay cabina detrás. */
+.admin-veil.is-alone {
+  background: #050c1b;
+}
+
 .admin-pin h2 {
   margin: 0;
+  color: #fff;
   font-size: 1.25rem;
   letter-spacing: -0.02em;
 }
@@ -142,6 +148,8 @@
   flex-direction: column;
   color: #fff;
   background: #050c1b;
+  /* En el teléfono, la cámara y la barra de gestos no tapan nada. */
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   user-select: none;
 }
 
@@ -1153,6 +1161,48 @@
   margin-top: 0.8rem;
 }
 
+.admin-saved {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 0.7rem;
+  max-height: 420px;
+  margin: 0.8rem 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.admin-saved button {
+  display: grid;
+  gap: 0.4rem;
+  width: 100%;
+  padding: 0.5rem;
+  border: 2px solid rgba(255, 255, 255, 0.16);
+  border-radius: 10px;
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.admin-saved button[aria-pressed='true'] {
+  border-color: #fff;
+}
+
+.admin-saved button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.admin-saved img {
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  border-radius: 6px;
+  background: #fff;
+  object-fit: contain;
+}
+
 /* ---------- Sección Depuración ---------- */
 .admin-debug {
   display: grid;
@@ -1425,12 +1475,6 @@
   transition: cx 0.3s ease, cy 0.3s ease;
 }
 
-.admin-map-ghost {
-  fill: none;
-  stroke: rgba(226, 232, 240, 0.85);
-  stroke-width: 2;
-}
-
 .admin-calib-size {
   margin: 0 0 0.4rem;
   font-size: 1.9rem;
@@ -1445,117 +1489,6 @@
   font-size: 0.92rem;
   font-weight: 600;
   color: rgba(226, 232, 240, 0.7);
-}
-
-.admin-sheet-picker {
-  margin-top: 0.95rem;
-}
-
-.admin-sheet-stage {
-  position: relative;
-  display: grid;
-  place-items: center;
-  aspect-ratio: 440 / 240;
-  border-radius: 16px;
-  background: rgba(4, 10, 22, 0.32);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  overflow: hidden;
-}
-
-.admin-sheet-page {
-  position: relative;
-  background: rgba(255, 255, 255, 0.9);
-  box-shadow: 0 10px 22px rgba(2, 8, 20, 0.32);
-}
-
-.admin-sheet-draw {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  background: rgba(26, 58, 107, 0.16);
-  border: 1.5px dashed rgba(26, 58, 107, 0.85);
-}
-
-.admin-sheet-caption {
-  margin: 0.45rem 0 0;
-  font-size: 0.78rem;
-  color: rgba(226, 232, 240, 0.62);
-}
-
-.admin-sheet-row {
-  container-type: inline-size;
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 0.35rem;
-  margin-top: 0.7rem;
-}
-
-.admin-sheet-pick {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.32rem;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: rgba(226, 232, 240, 0.58);
-  font-family: inherit;
-  cursor: pointer;
-}
-
-.admin-sheet-pick-page {
-  display: block;
-  width: calc(var(--w) * 0.056cqw);
-  height: calc(var(--h) * 0.056cqw);
-  background: rgba(255, 255, 255, 0.28);
-  border: 1px solid rgba(255, 255, 255, 0.45);
-  transition:
-    transform 0.12s ease,
-    background 0.12s ease,
-    border-color 0.12s ease,
-    box-shadow 0.12s ease;
-}
-
-.admin-sheet-pick-name {
-  font-size: 0.68rem;
-  font-weight: 700;
-  line-height: 1.1;
-  text-align: center;
-}
-
-.admin-sheet-pick[aria-pressed='true'] {
-  color: #fff;
-}
-
-.admin-sheet-pick[aria-pressed='true'] .admin-sheet-pick-page {
-  background: rgba(255, 255, 255, 0.92);
-  border-color: #fff;
-  box-shadow:
-    0 6px 14px rgba(2, 8, 20, 0.28),
-    0 0 0 2px rgba(147, 197, 253, 0.9);
-}
-
-.admin-sheet-pick:hover:not(:disabled) .admin-sheet-pick-page {
-  transform: translateY(-2px);
-  border-color: rgba(255, 255, 255, 0.6);
-}
-
-.admin-sheet-pick:focus-visible {
-  outline: 2px solid rgba(147, 197, 253, 0.9);
-  outline-offset: 3px;
-  border-radius: 4px;
-}
-
-.admin-sheet-pick:disabled {
-  opacity: 0.35;
-  cursor: default;
-}
-
-.admin-sheet-mark {
-  width: 100%;
-  margin-top: 0.75rem;
 }
 
 .admin-alert {

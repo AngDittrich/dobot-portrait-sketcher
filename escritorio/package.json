@@ -1,0 +1,18 @@
+{
+  "name": "control-mg400-escritorio",
+  "productName": "Control MG400",
+  "private": true,
+  "version": "1.5.0",
+  "description": "Controla el MG400 desde la computadora, sin navegador ni servidor",
+  "author": "SYSCOM",
+  "main": "main.cjs",
+  "scripts": {
+    "pantalla": "npm --prefix ../windows/frontend run build:movil -- --outDir ../../../escritorio/www",
+    "start": "electron .",
+    "programa": "electron-packager . \"Control MG400\" --out=dist --overwrite --icon=icono --ignore=\"^/dist\" --ignore=\"^/README\""
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "electron": "45.8.2"
+  }
+}

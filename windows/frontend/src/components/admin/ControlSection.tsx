@@ -23,11 +23,36 @@ import type { AdminStatus } from '../../lib/api'
 import type { AdminActions } from '../../hooks/useAdminActions'
 import { useJog } from '../../hooks/useAdminStatus'
 import type { PadState, PadTune } from '../../hooks/usePad'
+import { useTipMove } from '../../hooks/useTipMove'
+import { REMOTE } from '../../lib/remote'
 import { JoyStick } from './JoyStick'
 import { PadSection } from './PadSection'
 import { JOINTS, PLANE } from './stickSpaces'
+import { TipPad } from './TipPad'
 
 const STEPS = [0.1, 1, 5, 10]
+
+/** En el celular: pasos o Continuo, que se detiene solo si se corta la red. */
+function RemoteDrive({ status, actions }: { status: AdminStatus | null; actions: AdminActions }) {
+  const ready = Boolean(status?.connected)
+  const busy = Boolean(status?.busy)
+  const tip = useTipMove(actions, { ready, busy })
+  return (
+    <div className="calib calib--drive">
+      <TipPad
+        pose={status?.pose ?? []}
+        size={tip.size}
+        onSize={tip.setSize}
+        speed={tip.holdSpeed}
+        onSpeed={tip.setHoldSpeed}
+        onNudge={(axis) => void tip.nudge(axis)}
+        onPress={tip.press}
+        onRelease={tip.release}
+        disabled={!ready || busy || tip.stepping}
+      />
+    </div>
+  )
+}
 
 /** Movimiento manual: joysticks o mando, y debajo las acciones del brazo. */
 export function ControlSection({
@@ -83,6 +108,9 @@ export function ControlSection({
 
   return (
     <div className="admin-section admin-control">
+      {REMOTE ? (
+        <RemoteDrive status={status} actions={actions} />
+      ) : (
       <section className="admin-card admin-card--drive">
         <header className="admin-card-head">
           <h3>Cómo mover</h3>
@@ -163,6 +191,7 @@ export function ControlSection({
           <PadSection embedded pad={pad} speed={speed} onSpeed={onSpeed} tune={tune} onTune={onTune} />
         )}
       </section>
+      )}
 
       <div className="admin-control-grid">
         <div className="admin-control-col">

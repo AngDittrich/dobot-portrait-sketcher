@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { getAdminToken, setAdminToken } from '../../lib/adminSession'
 import { unlockAdmin } from '../../lib/api'
+import { REMOTE } from '../../lib/remote'
 import { AdminPage } from './AdminPage'
 import { DEFAULT_SECTION, isSectionId } from './sections'
 
@@ -24,6 +25,7 @@ export function AdminArea({
   const [token, setToken] = useState<string | null>(() => getAdminToken())
   const [pin, setPin] = useState('')
   const [wrong, setWrong] = useState(false)
+  const [problem, setProblem] = useState('')
   const sending = useRef(false)
 
   const raw = path.split('/')[2] ?? ''
@@ -54,7 +56,11 @@ export function AdminArea({
       setAdminToken(issued)
       setToken(issued)
       setWrong(false)
-    } catch {
+      setProblem('')
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : ''
+      // Con el PIN mal basta el temblor. Sin red o tras cinco intentos hay que decirlo.
+      setProblem(reason.startsWith('Backend 401') ? '' : reason)
       setWrong(true)
       setPin('')
     } finally {
@@ -69,7 +75,7 @@ export function AdminArea({
 
   if (!token) {
     return createPortal(
-      <div className="admin-veil" role="presentation" onClick={close}>
+      <div className={REMOTE ? 'admin-veil is-alone' : 'admin-veil'} role="presentation" onClick={close}>
         <form
           className={`admin-glass admin-pin${wrong ? ' is-wrong' : ''}`}
           role="dialog"
@@ -82,7 +88,9 @@ export function AdminArea({
           }}
         >
           <h2 id="admin-pin-title">Panel del robot</h2>
-          <p>PIN de 4 dígitos</p>
+          <p role={problem ? 'alert' : undefined}>
+            {problem || (REMOTE ? 'PIN que aparece en la PC al abrir la cabina' : 'PIN de 4 dígitos')}
+          </p>
           <div className="admin-pin-cells" aria-hidden="true">
             {[0, 1, 2, 3].map((index) => (
               <span key={index} className={pin.length > index ? 'is-filled' : ''}>

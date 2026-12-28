@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { LogOut, Menu, OctagonX, ScrollText, Trash2, X } from 'lucide-react'
 import { whyNoAi } from '../../lib/aiProblem'
+import { REMOTE } from '../../lib/remote'
 import { adminActivity } from '../../lib/api'
 import type { AdminActivity, AdminStatus } from '../../lib/api'
 import { useAdminActions } from '../../hooks/useAdminActions'
@@ -137,8 +138,10 @@ export function AdminPage({
     }
   }, [actions, cancelling])
 
-  const mood = moodOf(status)
-  const strip = notice || pollError
+  // Sin red, lo último que se supo del brazo ya no vale.
+  const lost = REMOTE && Boolean(pollError)
+  const mood: { key: Mood; text: string } = lost ? { key: 'offline', text: 'Sin conexión' } : moodOf(status)
+  const strip = lost ? pollError : notice || pollError
   const hasLogs = (activity?.jobs ?? []).some(
     (job) => job.status === 'done' || job.status === 'error',
   )
@@ -204,7 +207,9 @@ export function AdminPage({
             type="button"
             className="admin-estop"
             aria-label="Paro de emergencia"
-            onClick={() => void actions.send({ action: 'estop' })}
+            onClick={() => {
+              actions.send({ action: 'estop' }).catch(() => setNotice('El PARO no llegó al robot. Usa el botón físico.'))
+            }}
           >
             <OctagonX size={20} aria-hidden="true" />
             <span>Paro</span>
@@ -272,7 +277,7 @@ export function AdminPage({
           {active === 'estado' && <StatusSection status={status} activity={activity} />}
           {active === 'control' && (
             <ControlSection
-              status={status}
+              status={lost ? null : status}
               token={token}
               actions={actions}
               onNotice={setNotice}
@@ -284,7 +289,7 @@ export function AdminPage({
             />
           )}
           {active === 'calibracion' && <CalibrationSection status={status} actions={actions} />}
-          {active === 'dibujar' && <DrawSection status={status} />}
+          {active === 'dibujar' && <DrawSection token={token} status={status} />}
           {active === 'ia' && <AiSection activity={activity} />}
           {active === 'configuracion' && (
             <ConfigSection status={status} actions={actions} speed={speed} onSpeed={setSpeed} />

@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { whyNoAi } from '../../lib/aiProblem'
-import { cancelActiveJob, getJob, pictureOf, postJob, postSketch } from '../../lib/api'
-import type { AdminStatus, SketchResponse } from '../../lib/api'
+import {
+  adminArchiveImageUrl,
+  adminDrawings,
+  adminSavedSketch,
+  cancelActiveJob,
+  getJob,
+  pictureOf,
+  postJob,
+  postSketch,
+} from '../../lib/api'
+import type { AdminStatus, SavedDrawing, SketchResponse } from '../../lib/api'
 import { DEFAULT_STYLE, DRAWING_STYLES } from '../../lib/drawingStyles'
 import type { DrawingStyleId } from '../../lib/drawingStyles'
 import { CompareSlider } from '../CompareSlider'
@@ -34,12 +43,16 @@ function secondsOf(sketch: SketchResponse): number | null {
   return Number.isFinite(value) ? value : null
 }
 
+function timeOf(seconds: number): string {
+  return new Date(seconds * 1000).toLocaleString('es-MX', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
+}
+
 function messageOf(reason: unknown, fallback: string): string {
   return reason instanceof Error ? reason.message : fallback
 }
 
 /** Compara la misma foto sin IA y con IA. Solo mueve el brazo con el dibujo que se elija. */
-export function DrawSection({ status }: { status: AdminStatus | null }) {
+export function DrawSection({ token, status }: { token: string; status: AdminStatus | null }) {
   const fileRef = useRef<HTMLInputElement | null>(null)
   const aiFileRef = useRef<HTMLInputElement | null>(null)
   const [fileName, setFileName] = useState('')
@@ -54,6 +67,8 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
   const [progress, setProgress] = useState(0)
   const [jobStatus, setJobStatus] = useState<'drawing' | 'done' | 'error' | 'cancelled' | null>(null)
   const [cancelling, setCancelling] = useState(false)
+  const [saved, setSaved] = useState<SavedDrawing[]>([])
+  const [picked, setPicked] = useState<string | null>(null)
 
   const busy = Boolean(status?.busy) || jobStatus === 'drawing'
   const preparing = results.sin.loading || results.con.loading
@@ -85,6 +100,22 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
       window.clearInterval(timer)
     }
   }, [jobId, jobStatus])
+
+  // Después de cada consulta hay uno más.
+  const asked = results.con.sketch?.id
+  useEffect(() => {
+    let stop = false
+    adminDrawings(token)
+      .then((payload) => {
+        if (!stop) setSaved(payload.drawings)
+      })
+      .catch(() => {
+        // Sin la lista se puede seguir dibujando con una foto.
+      })
+    return () => {
+      stop = true
+    }
+  }, [token, asked])
 
   function put(side: Side, result: Result) {
     setResults((current) => ({ ...current, [side]: result }))
@@ -123,17 +154,34 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
     const data = await load(file)
     if (!data) return
     setFileName(file?.name ?? '')
+    setPicked(null)
     setImage(data)
     setResults({ sin: EMPTY, con: EMPTY })
   }
 
-  async function compare() {
+  /** Un retrato guardado: se prepara de nuevo al tamaño de la hoja, sin la IA. */
+  async function pick(folder: string) {
+    if (preparing || busy) return
+    clearJob()
+    setPicked(folder)
+    setImage(null)
+    setFileName('')
+    setResults({ sin: EMPTY, con: LOADING })
+    try {
+      put('con', { ...EMPTY, sketch: await adminSavedSketch(token, folder) })
+    } catch (reason) {
+      put('con', { ...EMPTY, error: messageOf(reason, 'no se pudo abrir ese retrato') })
+    }
+  }
+
+  /** Con `fresh` se le pide otro a la IA aunque la foto ya tenga uno guardado. */
+  async function compare(fresh = false) {
     if (!image || preparing) return
     clearJob()
     setResults({ sin: LOADING, con: LOADING })
     const run = async (side: Side) => {
       try {
-        const sketch = await postSketch(image, { useAi: side === 'con' })
+        const sketch = await postSketch(image, { useAi: side === 'con', reuse: !fresh })
         const ai = sketch.stats.ai
         // Si la IA falla, el servidor devuelve el dibujo de respaldo. Aquí no
         // se enseña como si fuera de la IA: se dice por qué no entró.
@@ -199,6 +247,7 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
   const ai = sketchOf('con')
   const single = sin.sketch ?? ai
   const problem = con.error || sin.error
+  const reused = Boolean(con.sketch?.stats.ai?.reused)
 
   function drawButton(side: Side) {
     const sketch = sketchOf(side)
@@ -273,6 +322,11 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
           >
             {preparing ? 'Preparando…' : 'Comparar'}
           </button>
+          {reused && image && (
+            <button type="button" className="admin-press" disabled={preparing || busy} onClick={() => void compare(true)}>
+              Pedir otro a la IA
+            </button>
+          )}
           {busy && (
             <button type="button" className="admin-press" disabled={cancelling} onClick={() => void cancel()}>
               {cancelling ? 'Levantando el lápiz…' : 'Cancelar'}
@@ -310,6 +364,7 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
         )}
         {picture()}
         {preparing && <p className="admin-card-note">Preparando…</p>}
+        {!preparing && reused && <p className="admin-card-note">Dibujo guardado. No se consultó a la IA.</p>}
         {!preparing && problem && <p className="admin-empty">{problem}</p>}
         <div className="admin-draw-actions">
           {drawButton('sin')}
@@ -321,6 +376,28 @@ export function DrawSection({ status }: { status: AdminStatus | null }) {
           )}
         </div>
       </section>
+
+      {saved.length > 0 && (
+        <section className="admin-card">
+          <h3>Retratos guardados</h3>
+          <p className="admin-card-note">Vuelve a dibujar uno sin gastar IA.</p>
+          <ul className="admin-saved">
+            {saved.map((item) => (
+              <li key={item.folder}>
+                <button
+                  type="button"
+                  aria-pressed={item.folder === picked}
+                  disabled={preparing || busy}
+                  onClick={() => void pick(item.folder)}
+                >
+                  <img src={adminArchiveImageUrl(item.folder, item.file, token)} alt="" loading="lazy" />
+                  <span>{timeOf(item.created_at)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </div>
   )
 }

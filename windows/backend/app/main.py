@@ -21,11 +21,12 @@ import uuid
 from pathlib import Path
 
 import cv2
+import numpy as np
 
 if str(Path(__file__).resolve().parent.parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from fastapi import Body, FastAPI, Header, HTTPException, Query, Response  # noqa: E402
+from fastapi import Body, FastAPI, Header, HTTPException, Query, Request, Response  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from pydantic import BaseModel, Field  # noqa: E402
 from starlette.concurrency import run_in_threadpool  # noqa: E402
@@ -48,6 +49,7 @@ from app.admin_ops import (  # noqa: E402
     rate_for,
     token_ok,
 )
+from app import remote  # noqa: E402
 from app.robot import busy  # noqa: E402
 from app.robot.booth import (  # noqa: E402
     BoothError,
@@ -60,6 +62,7 @@ from app.robot.booth import (  # noqa: E402
     write_booth,
 )
 from app.robot.client import (  # noqa: E402
+    HOLD_AXES,
     DrawCancelled,
     MockRobotClient,
     Segment,
@@ -111,6 +114,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+remote.install(app)
 
 FACE_MODEL = MODELS_DIR / "face_detection_yunet_2023mar.onnx"
 renderer = PortraitRenderer(MODELS_DIR)
@@ -254,6 +259,8 @@ class SketchRequest(BaseModel):
     # y, salvo que se pida con `caption`, sin el rótulo SYSCOM ROBOTICS.
     source: str = Field("photo", pattern="^(photo|ink)$")
     caption: bool = False
+    # Si esa misma foto ya tiene dibujo de la IA en el archivo, se usa ese.
+    reuse: bool = False
     # Solo con ink: ancho entre alto de la foto de origen. Acerca el dibujo a
     # cabeza y hombros y lo deja en ese mismo marco.
     frame_ratio: float | None = Field(None, ge=0.3, le=3.0)
@@ -460,6 +467,25 @@ def build_photo_sketches(
     return {style: build_sketch(image, params, drawing) for style, drawing in drawings.items()}
 
 
+def build_saved_sketches(folder: str, params: SketchParams) -> dict[str, dict]:
+    """Rehace los bocetos de una visita con el dibujo guardado, sin consultar a la IA."""
+    saved = archive_ops.saved_drawing(folder)
+    if saved is None:
+        raise ValueError("esa visita no tiene un dibujo de la IA guardado")
+    png, model = saved
+    meta = {"provider": "archivo", "model": model, "seconds": 0, "reused": folder}
+    try:
+        drawings = providers.drawings_from_png(png, meta, {}, MODELS_DIR)
+    except providers.SketchProviderError as exc:
+        raise ValueError(f"ese dibujo guardado no se puede repetir: {exc}") from exc
+    blank = np.full((8, 8, 3), 255, np.uint8)
+    results = {style: build_sketch(blank, params, drawing) for style, drawing in drawings.items()}
+    for result in results.values():
+        # Ya está en el archivo: no se guarda otra copia.
+        result.pop("archive", None)
+    return results
+
+
 @app.get("/api/health")
 def health() -> dict:
     return {
@@ -529,19 +555,29 @@ async def create_sketch(payload: SketchRequest) -> dict:
             )
             results = {DEFAULT_STYLE: result}
         else:
-            results = await run_in_threadpool(
-                build_photo_sketches, image, payload.params, payload.traits
-            )
+            folder = None
+            if payload.reuse and payload.params.use_ai and not payload.traits:
+                folder = await run_in_threadpool(archive_ops.find_photo, image)
+            if folder is not None:
+                results = await run_in_threadpool(build_saved_sketches, folder, payload.params)
+            else:
+                results = await run_in_threadpool(
+                    build_photo_sketches, image, payload.params, payload.traits
+                )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=500, detail=f"Error generando el boceto: {exc}") from exc
 
+    return _sketch_reply(results, payload.style)
+
+
+def _sketch_reply(results: dict[str, dict], style: str) -> dict:
     ready = {}
-    for style, result in results.items():
+    for name, result in results.items():
         sketch = _keep_sketch(result)
-        ready[style] = {"id": sketch.id, "image": sketch.preview, **result}
-    first = ready.pop(resolve_style(payload.style), None) or ready.pop(DEFAULT_STYLE)
+        ready[name] = {"id": sketch.id, "image": sketch.preview, **result}
+    first = ready.pop(resolve_style(style), None) or ready.pop(DEFAULT_STYLE)
     # El otro estilo salió de la misma consulta: la pantalla lo enseña sin pedir nada.
     return {**first, "others": ready}
 
@@ -720,6 +756,8 @@ class AdminCommand(BaseModel):
     r: float | None = None
     speed: int | None = None
     j4: float | None = None
+    # Una vez que se aprieta un botón en modo Continuo.
+    gesture: int | None = None
 
 
 def _admin_pin() -> str:
@@ -747,7 +785,9 @@ def _first_number(value: str) -> float | None:
 
 
 @app.post("/api/admin/unlock")
-def admin_unlock(body: PinRequest) -> dict:
+def admin_unlock(body: PinRequest, request: Request) -> dict:
+    if remote.is_remote(request):
+        return {"token": remote.unlock(body.pin.strip())}
     if not pin_ok(body.pin.strip(), _admin_pin()):
         raise HTTPException(status_code=401, detail="pin incorrecto")
     return {"token": issue_token()}
@@ -792,6 +832,7 @@ async def admin_stack(
 ) -> dict:
     """Registra la pila de hojas, la recarga, corrige la cuenta o mide el grueso."""
     _require_admin(x_admin_token)
+    remote.claim(x_admin_token)
     if busy.active():
         raise HTTPException(status_code=409, detail="el robot está dibujando")
     action = str(body.get("action") or "")
@@ -934,6 +975,7 @@ def admin_settings(
     """Guarda la hoja, las alturas y la IP. El `.env` deja de mandar en el próximo arranque."""
     global robot
     _require_admin(x_admin_token)
+    remote.claim(x_admin_token)
     if busy.active():
         raise HTTPException(status_code=409, detail="el robot está dibujando")
     try:
@@ -976,6 +1018,7 @@ async def admin_command(
     x_admin_token: str | None = Header(default=None),
 ) -> dict:
     _require_admin(x_admin_token)
+    remote.claim(x_admin_token, body.action, moving=bool(body.axis))
     if robot.name != "mg400":
         raise HTTPException(status_code=409, detail="el backend está en simulador")
     if body.action == "j4home":
@@ -996,6 +1039,21 @@ async def admin_command(
         angle = float(getattr(robot, "j4_fixed", -50.0))
         value = f"J4 en {angle:.1f}" if corrected else f"J4 ya estaba en {angle:.1f}"
         return {"command": "j4home", "code": 0, "value": value}
+    if body.action in {"hold", "holdstop"}:
+        if body.gesture is None or (body.action == "hold" and body.axis not in HOLD_AXES):
+            raise HTTPException(status_code=409, detail="movimiento continuo mal pedido")
+        if body.action == "hold" and busy.active():
+            raise HTTPException(status_code=409, detail="el robot está dibujando")
+        try:
+            if body.action == "holdstop":
+                await robot.hold_stop(body.gesture)  # type: ignore[attr-defined]
+                return {"command": "", "code": 0, "value": ""}
+            command = await robot.hold_step(  # type: ignore[attr-defined]
+                body.axis, float(body.speed or 10), body.gesture
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return {"command": command or "", "code": 0, "value": ""}
     if body.action == "pad":
         if busy.active():
             raise HTTPException(status_code=409, detail="el robot está dibujando")
@@ -1170,6 +1228,7 @@ async def admin_goto(
 ) -> dict:
     """Lleva el brazo a una esquina o al centro. Viaja con el lápiz arriba y baja al plano."""
     _require_admin(x_admin_token)
+    remote.claim(x_admin_token)
     if robot.name != "mg400":
         raise HTTPException(status_code=409, detail="el backend está en simulador")
     if busy.active():
@@ -1217,6 +1276,7 @@ async def admin_area(
     el tamaño real sobre la mesa.
     """
     _require_admin(x_admin_token)
+    remote.claim(x_admin_token)
     if robot.name != "mg400":
         raise HTTPException(status_code=409, detail="el backend está en simulador")
     if busy.active():
@@ -1226,7 +1286,7 @@ async def admin_area(
     if frame is None:
         raise HTTPException(status_code=409, detail="primero enseña y guarda las tres esquinas")
     sheet_name = str(body.get("sheet") or "").strip().lower()
-    if sheet_name:
+    if sheet_name and sheet_name != sheet_ops.LIBRE:
         if not sheet_ops.known(sheet_name):
             raise HTTPException(status_code=409, detail="esa hoja no existe")
         width, height = sheet_ops.place_mm(sheet_name)
@@ -1267,6 +1327,7 @@ async def admin_test_draw(
 ) -> dict:
     """Escribe SYSCOM en el centro de la hoja enseñada, para probar la calibración."""
     _require_admin(x_admin_token)
+    remote.claim(x_admin_token)
     if robot.name != "mg400":
         raise HTTPException(status_code=409, detail="el backend está en simulador")
     if busy.active():
@@ -1279,6 +1340,18 @@ async def admin_test_draw(
         margin = float(body.get("margin_mm", getattr(robot, "margin_mm", frame_ops.DEFAULT_MARGIN_MM)))
         lift = float(body.get("lift_mm", getattr(robot, "lift_mm", frame_ops.DEFAULT_LIFT_MM)))
         trajectory = syscom_trajectory(frame.width, frame.height, margin)
+        # La prueba sale con lo que está en pantalla, aunque no se haya guardado.
+        saved_pace = {name: getattr(robot, name, None) for name in ("speed_factor", "speed_travel", "cp_draw")}
+        pace = dict(saved_pace)
+        if body.get("speed_factor") is not None:
+            speed = int(body["speed_factor"])
+            if not 1 <= speed <= 100:
+                raise ValueError("la velocidad del trazo va de 1 a 100")
+            pace.update(speed_factor=speed, speed_travel=min(100, speed * 2))
+        if body.get("cp_draw") is not None:
+            pace["cp_draw"] = int(body["cp_draw"])
+            if not 0 <= pace["cp_draw"] <= 100:
+                raise ValueError("el suavizado va de 0 a 100")
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     saved_frame = getattr(robot, "frame", None)
@@ -1290,6 +1363,8 @@ async def admin_test_draw(
 
     async def run() -> None:
         robot.set_frame(frame, lift, margin)  # type: ignore[attr-defined]
+        for name, value in pace.items():
+            setattr(robot, name, value)
         try:
             busy.enter()
 
@@ -1315,6 +1390,8 @@ async def admin_test_draw(
         finally:
             job.finished_at = time.time()
             robot.set_frame(saved_frame, saved_lift, saved_margin)  # type: ignore[attr-defined]
+            for name, value in saved_pace.items():
+                setattr(robot, name, value)
             _count_sheet(job)
             busy.leave()
 
@@ -1327,6 +1404,26 @@ def admin_archive(x_admin_token: str | None = Header(default=None)) -> dict:
     """Visitas guardadas en disco, de la más reciente a la más vieja."""
     _require_admin(x_admin_token)
     return {"visits": archive_ops.list_visits()}
+
+
+@app.get("/api/admin/drawings")
+def admin_drawings(x_admin_token: str | None = Header(default=None)) -> dict:
+    """Retratos de la IA que se pueden volver a dibujar sin consultarla."""
+    _require_admin(x_admin_token)
+    return {"drawings": archive_ops.list_drawings()}
+
+
+@app.post("/api/admin/archive/{folder}/sketch")
+async def admin_saved_sketch(folder: str, x_admin_token: str | None = Header(default=None)) -> dict:
+    """Prepara un retrato guardado al tamaño de la hoja de ahora. No mueve el brazo."""
+    _require_admin(x_admin_token)
+    params = SketchParams()
+    params.target_width_mm = _portrait_width_mm()
+    try:
+        results = await run_in_threadpool(build_saved_sketches, folder, params)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return _sketch_reply(results, DEFAULT_STYLE)
 
 
 @app.get("/api/admin/archive/{folder}/{filename}")

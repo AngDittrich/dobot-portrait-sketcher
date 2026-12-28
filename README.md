@@ -177,6 +177,11 @@ se está afinando.
   `data/robot_simulado.json` y no toca la calibración real.
 - `iniciar_robot_real.bat`: pide la IP del MG400, revisa el enlace sin mover el
   brazo y abre la cabina. Si faltan las esquinas, abre en Calibración.
+- `iniciar_robot_y_celular.bat`: lo mismo, y además deja controlar el brazo desde
+  el navegador del celular. Enseña la dirección y un PIN nuevo cada vez.
+
+Para mover y calibrar el brazo **sin PC** está la app de `movil/`. Ver `movil/README.md`.
+La misma app como programa de Windows está en `escritorio/`.
 
 ### La pila de hojas
 

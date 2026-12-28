@@ -1,4 +1,5 @@
-import type { Calibration, Corners } from '../../lib/api'
+import type { Calibration } from '../../lib/api'
+import type { Taken } from './boothDraft'
 
 /**
  * El área del MG400 vista desde arriba: X del robot hacia arriba de la
@@ -38,7 +39,7 @@ export function ReachMap({
   live,
 }: {
   calibration: Calibration | null
-  corners: Partial<Corners>
+  corners: Taken
   live: number[]
 }) {
   const sheet = calibration
@@ -63,16 +64,12 @@ export function ReachMap({
       {calibration && <polygon points={polygon(calibration.draw_box)} className="admin-map-draw" />}
       {MARKS.map((key) => {
         const fitted = calibration?.points[key]
-        const raw = corners[key]
-        const residual = calibration?.residuals_mm?.[key] ?? 0
-        const ghost = raw && calibration && !calibration.manual_br && key !== 'br' && residual > 0.5
+        const raw = key === 'tl' || key === 'tr' || key === 'bl' ? corners[key] : undefined
         const spot = fitted ?? (raw ? [raw.x, raw.y] : null)
         if (!spot) return null
         const [sx, sy] = screen(spot[0], spot[1])
-        const [gx, gy] = ghost ? screen(raw.x, raw.y) : [0, 0]
         return (
           <g key={key}>
-            {ghost ? <circle cx={gx} cy={gy} r={7} className="admin-map-ghost" /> : null}
             <circle cx={sx} cy={sy} r={9} className="admin-map-corner" />
             <text x={sx + 13} y={sy + 5} className="admin-map-label">
               {LABELS[key]}

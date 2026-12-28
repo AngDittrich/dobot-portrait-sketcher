@@ -1,0 +1,248 @@
+/* App del celular y de escritorio. Lo demás viene de admin.css y calibration.css. */
+body {
+  background: #050c1b;
+}
+
+.movil-connect {
+  display: grid;
+  align-content: center;
+  width: 100%;
+  max-width: 28rem;
+  min-height: 100dvh;
+  margin: 0 auto;
+  padding: max(1.5rem, env(safe-area-inset-top)) 1.5rem max(1.5rem, env(safe-area-inset-bottom));
+  color: #b6c4d8;
+}
+
+.movil-connect h1 {
+  margin-bottom: 0.5rem;
+  color: #fff;
+  font-size: 1.7rem;
+  line-height: 1.2;
+}
+
+.movil-connect label {
+  margin: 1.6rem 0 0.4rem;
+  color: #e6edf7;
+  font-weight: 600;
+}
+
+.movil-connect input,
+.movil-connect button {
+  min-height: 56px;
+  border-radius: var(--radius);
+  font: inherit;
+}
+
+.movil-connect input {
+  padding: 0 1rem;
+  border: 1px solid #33435f;
+  background: #121c2f;
+  color: #fff;
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.movil-connect button {
+  margin: 1rem 0;
+  border: 0;
+  background: #fff;
+  color: #0b1a33;
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+
+.movil-connect .movil-simulate {
+  margin-top: 0;
+  border: 1px solid #33435f;
+  background: #121c2f;
+  color: #e6edf7;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.movil-connect button:disabled {
+  background: #33435f;
+  color: #b6c4d8;
+}
+
+.movil-connect :focus-visible,
+.movil-tabs button:focus-visible {
+  outline: 3px solid #7dd3fc;
+  outline-offset: 2px;
+}
+
+.movil-connect .movil-problem {
+  color: #fca5a5;
+}
+
+.movil-problem::first-letter,
+.movil .admin-strip::first-letter,
+.movil .admin-top-title p::first-letter {
+  text-transform: uppercase;
+}
+
+.movil .admin-top {
+  padding: 0.5rem 1rem;
+}
+
+.movil .admin-top-title p,
+.movil .admin-strip {
+  font-size: 0.95rem;
+}
+
+.movil .admin-strip {
+  padding: 0.5rem 1rem;
+}
+
+.movil .admin-exit {
+  min-height: 48px;
+}
+
+.movil .admin-estop {
+  min-height: 52px;
+  padding: 0 1.3rem;
+  font-size: 1rem;
+}
+
+.movil .admin-content {
+  flex: 1 1 auto;
+  padding: 0.9rem 1rem;
+}
+
+.movil-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  flex: 0 0 auto;
+}
+
+.movil-tabs button {
+  min-height: 48px;
+  border: 0;
+  border-bottom: 3px solid #22304a;
+  background: none;
+  color: #a9b8cd;
+  font: inherit;
+  font-weight: 600;
+}
+
+.movil-tabs button[aria-current] {
+  border-bottom-color: #fff;
+  color: #fff;
+}
+
+.movil-power {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.7rem;
+  margin-bottom: 0.9rem;
+}
+
+.movil-power button {
+  min-height: 52px;
+}
+
+.movil .calib--drive {
+  margin: 0 auto;
+}
+
+/* El PARO dice PARO, y todo el encabezado cabe en un renglón. */
+.movil .admin-top {
+  flex-wrap: nowrap;
+}
+
+.movil .admin-top-title {
+  display: block;
+  order: 0;
+  flex: 1 1 0;
+}
+
+.movil .admin-top-actions {
+  order: 1;
+  flex: none;
+  width: auto;
+}
+
+.movil .admin-exit {
+  padding: 0 0.9rem;
+  font-size: 0.95rem;
+}
+
+.movil .admin-estop {
+  gap: 0.5rem;
+}
+
+.movil .admin-estop span {
+  display: inline;
+}
+
+/* Las flechas y "Tomar esta esquina" se ven a la vez, sin bajar. */
+@media (max-width: 640px) {
+  .movil .admin-content {
+    padding-block: 0.6rem;
+  }
+
+  .movil .calib {
+    gap: 0.4rem;
+  }
+
+  .movil .calib:not(.calib--drive) .calib-arrows {
+    grid-template-rows: repeat(3, 45px);
+  }
+
+  .movil .calib-actions {
+    flex-wrap: nowrap;
+  }
+
+  .movil .calib .calib-actions button {
+    flex: 1 1 0;
+    padding: 0 0.4rem;
+    font-size: 1rem;
+  }
+
+  .movil .calib-figure:not(.is-ready),
+  .movil .calib-figure-draw,
+  .movil .calib:not(.calib--drive) .calib-pad h3 {
+    display: none;
+  }
+
+  .movil .calib-work > h2 {
+    font-size: 1.15rem;
+  }
+
+  .movil .calib-work > p {
+    font-size: 0.95rem;
+    line-height: 1.35;
+  }
+
+  .movil .calib-papers {
+    flex-wrap: nowrap;
+  }
+
+  .movil .calib-papers span {
+    display: none;
+  }
+
+  .movil .calib-papers button {
+    flex: 1 1 auto;
+    min-width: 44px;
+    padding: 0 0.3rem;
+    font-size: 0.9rem;
+    line-height: 1.05;
+  }
+
+  .movil .calib:not(.calib--drive) .calib-pad {
+    gap: 0.6rem;
+    padding: 0.7rem 0.9rem;
+  }
+
+  .movil .calib-settings label {
+    grid-column: 1 / -1;
+    grid-template-columns: 1fr 6rem;
+    align-items: center;
+  }
+
+  .movil .calib-settings {
+    padding-top: 0.6rem;
+  }
+}

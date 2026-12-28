@@ -1,12 +1,14 @@
 """Arranca la cabina y abre el navegador.
 
 Sin argumentos usa el robot simulado. Con `--robot` pide la IP del MG400.
+Con `--red` además deja entrar al celular desde la red local, con un PIN nuevo.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import socket
 import sys
 import threading
 import time
@@ -38,6 +40,38 @@ def _abrir(url: str, note: str) -> None:
         time.sleep(0.5)
 
 
+def _direcciones() -> list[str]:
+    """Las IP de esta PC que puede usar el celular. La del Wi-Fi con internet va primero."""
+    found: list[str] = []
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            # No manda nada: solo pregunta por dónde saldría.
+            probe.connect(("8.8.8.8", 9))
+            found.append(str(probe.getsockname()[0]))
+    except OSError:
+        pass
+    try:
+        found += [str(item[4][0]) for item in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)]
+    except OSError:
+        pass
+    return [ip for ip in dict.fromkeys(found) if not ip.startswith(("127.", "169.254."))]
+
+
+def _aviso_celular(pin: str) -> str:
+    ips = _direcciones()
+    if not ips:
+        return "Esta PC no está en ninguna red: el celular no la va a encontrar."
+    others = f" (si no abre, prueba {', '.join(ips[1:])})" if len(ips) > 1 else ""
+    return (
+        f"\n  PARA EL CELULAR, en el mismo Wi-Fi\n"
+        f"    Dirección: {ips[0]}{others}\n"
+        f"    PIN:       {pin}\n"
+        f"    En navegador: http://{ips[0]}:{PORT}/admin/control\n"
+        "  Si Windows pregunta por el acceso a la red, permite solo redes privadas.\n"
+        "  El PARO del celular no sustituye al botón físico."
+    )
+
+
 def _ya_abierta(real: bool) -> bool:
     """Una sola cabina a la vez, y nunca confundir la simulada con la real."""
     running = _health()
@@ -55,6 +89,9 @@ def _ya_abierta(real: bool) -> bool:
 
 def main() -> None:
     real = "--robot" in sys.argv[1:]
+    red = "--red" in sys.argv[1:]
+    if red and _health() is not None:
+        raise SystemExit("La cabina ya está abierta. Cierra su ventana y vuelve a abrir este archivo.")
     if _ya_abierta(real):
         return
 
@@ -86,10 +123,21 @@ def main() -> None:
         else:
             url, note = f"{URL}/admin/calibracion", "ROBOT REAL conectado. Falta calibrar: entra con el PIN del panel."
 
+    from app import remote
+
+    # Si quedaron en la consola, abrirían la cabina a la red sin avisar.
+    os.environ.pop(remote.FLAG, None)
+    os.environ.pop(remote.PIN, None)
+    if red:
+        pin = remote.new_pin()
+        os.environ[remote.FLAG] = "1"
+        os.environ[remote.PIN] = pin
+        note = f"{note}\n{_aviso_celular(pin)}"
+
     import uvicorn
 
     threading.Thread(target=_abrir, args=(url, note), daemon=True).start()
-    uvicorn.run("app.main:app", host="127.0.0.1", port=PORT, log_level="warning")
+    uvicorn.run("app.main:app", host="0.0.0.0" if red else "127.0.0.1", port=PORT, log_level="warning")
 
 
 if __name__ == "__main__":

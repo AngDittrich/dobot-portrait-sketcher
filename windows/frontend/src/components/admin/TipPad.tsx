@@ -1,9 +1,25 @@
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Minus, Plus } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
+import type { KeyboardEvent, PointerEvent } from 'react'
+import type { BoothForm } from './boothDraft'
 
-export type TipAxis = 'X+' | 'X-' | 'Y+' | 'Y-' | 'Z+' | 'Z-' | 'J4+' | 'J4-'
+export type TipAxis = 'X+' | 'X-' | 'Y+' | 'Y-' | 'Z+' | 'Z-'
+
+/** Milímetros por toque, o seguir mientras se mantiene apretado. */
+export type TipSize = number | 'hold'
 
 const SIZES = [0.1, 1, 5, 10]
+/** mm/s. Bajar tiene su propio tope en el backend. */
+const SPEEDS = [2, 5, 10, 20]
+
+/** Los de Configuración que se notan al calibrar. Se guardan con la calibración. */
+type SettingKey = 'lift_mm' | 'margin_mm' | 'speed_factor' | 'cp_draw'
+const SETTINGS: { key: SettingKey; label: string; hint: string }[] = [
+  { key: 'lift_mm', label: 'Subir pluma (mm)', hint: 'Cuánto se separa la pluma del papel para viajar sin rayar.' },
+  { key: 'margin_mm', label: 'Margen (mm)', hint: 'Espacio en blanco alrededor del retrato.' },
+  { key: 'speed_factor', label: 'Velocidad (%)', hint: 'Más lento marca mejor; más rápido tarda menos.' },
+  { key: 'cp_draw', label: 'Suavizado', hint: 'De 0 a 100. Con 0 frena en cada punto. Más alto redondea las esquinas del trazo.' },
+]
 
 /** Vista desde arriba, como el mapa: X hacia arriba, Y hacia la izquierda. */
 const ARROWS: { axis: TipAxis; area: string; label: string; name: string; icon: LucideIcon }[] = [
@@ -15,40 +31,70 @@ const ARROWS: { axis: TipAxis; area: string; label: string; name: string; icon: 
   { axis: 'Z-', area: 'lower', label: 'Bajar', name: 'Bajar la punta', icon: ArrowDown },
 ]
 
-/** Pasos cortos de la punta, siempre a la vista mientras se calibra. */
+/** Mover la punta por pasos o de forma continua, siempre a la vista mientras se calibra. */
 export function TipPad({
   pose,
-  angle,
   size,
   onSize,
-  j4,
-  onJ4,
-  onJ4Done,
-  onTakeJ4,
+  speed,
+  onSpeed,
+  settings,
+  settingKeys,
+  onSetting,
   onNudge,
-  locked,
+  onPress,
+  onRelease,
   disabled,
 }: {
   pose: number[]
-  angle?: number
-  size: number
-  onSize: (size: number) => void
-  j4: string
-  onJ4: (value: string) => void
-  onJ4Done: () => void
-  onTakeJ4: () => void
+  size: TipSize
+  onSize: (size: TipSize) => void
+  speed: number
+  onSpeed: (speed: number) => void
+  /** Solo en Calibración: los ajustes se guardan con las esquinas. */
+  settings?: Pick<BoothForm, SettingKey>
+  /** Cuáles se muestran. Sin esto, todos. */
+  settingKeys?: SettingKey[]
+  onSetting?: (key: SettingKey, value: string) => void
   onNudge: (axis: TipAxis) => void
-  locked: boolean
+  onPress: (axis: TipAxis) => void
+  onRelease: () => void
   disabled: boolean
 }) {
   const cells = [
     ['X', pose[0]],
     ['Y', pose[1]],
     ['Z', pose[2]],
-    ['J4', angle],
   ] as const
+  const continuous = size === 'hold'
+
+  /** Un toque por paso; en Continuo, apretar mueve y soltar detiene. */
+  function moveProps(axis: TipAxis) {
+    if (!continuous) return { onClick: () => onNudge(axis) }
+    return {
+      onPointerDown: (event: PointerEvent<HTMLButtonElement>) => {
+        if (event.button !== 0 || !event.isPrimary) return
+        event.currentTarget.setPointerCapture(event.pointerId)
+        onPress(axis)
+      },
+      onLostPointerCapture: onRelease,
+      onKeyDown: (event: KeyboardEvent) => {
+        if (event.key !== ' ' && event.key !== 'Enter') return
+        event.preventDefault()
+        if (!event.repeat) onPress(axis)
+      },
+      onKeyUp: onRelease,
+      onBlur: onRelease,
+    }
+  }
+
   return (
-    <aside className="calib-pad" aria-label="Mover la punta">
+    <aside
+      className={continuous ? 'calib-pad is-hold' : 'calib-pad'}
+      aria-label="Mover la punta"
+      // En pantalla táctil, mantener apretado abriría el menú del navegador.
+      onContextMenu={continuous ? (event) => event.preventDefault() : undefined}
+    >
       <h3>Mover la punta</h3>
       <dl className="calib-pose">
         {cells.map(([label, value]) => (
@@ -59,12 +105,15 @@ export function TipPad({
         ))}
       </dl>
       <div className="calib-sizes" role="group" aria-labelledby="calib-sizes-name">
-        <span id="calib-sizes-name">Cada toque mueve (mm o grados)</span>
+        <span id="calib-sizes-name">{continuous ? 'Avanza mientras lo aprietas' : 'Cada toque mueve (mm)'}</span>
         {SIZES.map((option) => (
           <button key={option} type="button" aria-pressed={size === option} onClick={() => onSize(option)}>
             {option}
           </button>
         ))}
+        <button type="button" className="calib-hold" aria-pressed={continuous} onClick={() => onSize('hold')}>
+          Continuo
+        </button>
       </div>
       <div className="calib-arrows">
         {ARROWS.map(({ axis, area, label, name, icon: Icon }) => (
@@ -74,34 +123,36 @@ export function TipPad({
             style={{ gridArea: area }}
             aria-label={name}
             disabled={disabled}
-            onClick={() => onNudge(axis)}
+            {...moveProps(axis)}
           >
             <Icon size={19} aria-hidden="true" />
             {label}
           </button>
         ))}
-      </div>
-      <div className="calib-turn">
-        <label>
-          Giro de la hoja (J4)
-          <input
-            inputMode="decimal"
-            value={j4}
-            disabled={locked}
-            onChange={(event) => onJ4(event.target.value)}
-            onBlur={onJ4Done}
-          />
+        <label className="calib-speed">
+          mm/s
+          <select
+            aria-label="Velocidad del modo Continuo, en mm por segundo"
+            value={speed}
+            disabled={!continuous}
+            onChange={(event) => onSpeed(Number(event.target.value))}
+          >
+            {SPEEDS.map((option) => (
+              <option key={option}>{option}</option>
+            ))}
+          </select>
         </label>
-        <button type="button" aria-label="Menos giro" disabled={disabled} onClick={() => onNudge('J4-')}>
-          <Minus size={19} aria-hidden="true" />
-        </button>
-        <button type="button" aria-label="Más giro" disabled={disabled} onClick={() => onNudge('J4+')}>
-          <Plus size={19} aria-hidden="true" />
-        </button>
-        <button type="button" className="calib-turn-take" disabled={disabled} onClick={onTakeJ4}>
-          Usar el giro actual
-        </button>
       </div>
+      {settings && (
+        <div className="calib-settings" role="group" aria-label="Ajustes del dibujo">
+          {SETTINGS.filter(({ key }) => !settingKeys || settingKeys.includes(key)).map(({ key, label, hint }) => (
+            <label key={key} title={hint}>
+              {label}
+              <input inputMode="decimal" value={settings[key]} onChange={(event) => onSetting?.(key, event.target.value)} />
+            </label>
+          ))}
+        </div>
+      )}
     </aside>
   )
 }

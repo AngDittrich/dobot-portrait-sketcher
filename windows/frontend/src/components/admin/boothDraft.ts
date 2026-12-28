@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { AdminStatus, BoothSettings, CornerId, CornerPose, Corners } from '../../lib/api'
+import type { AdminStatus, BoothSettings, CornerId, CornerPose, Corners, FourthHeight } from '../../lib/api'
 
 /**
  * Borrador de la cabina compartido por Calibración y Configuración.
@@ -22,16 +22,23 @@ export type BoothForm = {
 }
 
 export type Xyz = { x: string; y: string; z: string }
-export type CornerKey = CornerId | 'br'
+/** Lo tomado hasta ahora: pueden faltar. */
+export type Taken = Partial<Record<CornerId, CornerPose>> & FourthHeight
+
+export const CORNER_IDS = ['tl', 'tr', 'bl'] as const
 
 type Draft = {
   booth: BoothForm
-  corners: Partial<Corners>
-  brManual: boolean
-  drafts: Partial<Record<CornerKey, Xyz>>
+  corners: Taken
+  drafts: Partial<Record<CornerId, Xyz>>
 }
 
 let draft: Draft | null = null
+
+/** Al cambiar de robot, lo que no se guardó del anterior ya no vale. */
+export function forgetDraft(): void {
+  draft = null
+}
 
 function text(value: unknown, fallback: string): string {
   if (value === null || value === undefined || value === '') return fallback
@@ -75,25 +82,31 @@ export function emptyXyz(): Xyz {
   return { x: '', y: '', z: '' }
 }
 
-function xyzDrafts(corners: Partial<Corners>): Partial<Record<CornerKey, Xyz>> {
-  const seeded: Partial<Record<CornerKey, Xyz>> = {}
-  for (const key of ['tl', 'tr', 'bl', 'br'] as const) {
+function xyzDrafts(corners: Taken): Partial<Record<CornerId, Xyz>> {
+  const seeded: Partial<Record<CornerId, Xyz>> = {}
+  for (const key of CORNER_IDS) {
     const pose = corners[key]
     if (pose) seeded[key] = xyzOf(pose)
   }
   return seeded
 }
 
-function taught(corners: Partial<Corners>): corners is Corners {
-  return Boolean(corners.tl && corners.tr && corners.bl)
+/** Las guardadas. De una calibración de dos esquinas solo sirve la primera: faltan las otras. */
+function savedCorners(status: AdminStatus): Taken {
+  const saved = status.frame?.corners
+  if (!saved) return {}
+  const { tl, tr, bl, br_z } = saved
+  return tr && bl ? { tl, tr, bl, br_z } : { tl }
 }
 
-export function sheetOf(corners: Partial<Corners>, brManual: boolean): Corners | null {
-  if (!taught(corners)) return null
-  return brManual && corners.br ? corners : { tl: corners.tl, tr: corners.tr, bl: corners.bl }
+export function sheetOf(corners: Taken, sheet: string): Corners | null {
+  const { tl, tr, bl, br_z } = corners
+  if (!tl || !tr || !bl) return null
+  return { tl, tr, bl, ...(br_z != null && { br_z }), sheet }
 }
 
-export function settingsFrom(booth: BoothForm, corners: Partial<Corners>, brManual: boolean): BoothSettings {
+/** Con esquinas a medias se conservan las guardadas: `saved`. */
+export function settingsFrom(booth: BoothForm, corners: Taken, saved: BoothSettings['corners'] = null): BoothSettings {
   const j4 = Number(booth.j4)
   return {
     backend: booth.backend,
@@ -103,7 +116,7 @@ export function settingsFrom(booth: BoothForm, corners: Partial<Corners>, brManu
     tool: Number(booth.tool),
     speed_factor: Number(booth.speed_factor),
     cp_draw: Number(booth.cp_draw),
-    corners: sheetOf(corners, brManual),
+    corners: sheetOf(corners, booth.sheet) ?? saved,
     lift_mm: Number(booth.lift_mm),
     margin_mm: Number(booth.margin_mm),
     sheet: booth.sheet,
@@ -113,28 +126,24 @@ export function settingsFrom(booth: BoothForm, corners: Partial<Corners>, brManu
 
 export function useBoothForm(status: AdminStatus | null) {
   const [booth, setBooth] = useState<BoothForm | null>(() => draft?.booth ?? null)
-  const [corners, setCorners] = useState<Partial<Corners>>(() => draft?.corners ?? {})
-  const [brManual, setBrManual] = useState(() => draft?.brManual ?? false)
-  const [drafts, setDrafts] = useState<Partial<Record<CornerKey, Xyz>>>(() => draft?.drafts ?? {})
+  const [corners, setCorners] = useState<Taken>(() => draft?.corners ?? {})
+  const [drafts, setDrafts] = useState<Partial<Record<CornerId, Xyz>>>(() => draft?.drafts ?? {})
 
   const seed = status?.frame
-  if (booth === null && seed?.backend) {
-    const next = formFrom(seed)
-    setBooth(next)
-    if (seed.corners) {
-      setCorners(seed.corners)
-      setBrManual(Boolean(seed.corners.br))
-      setDrafts(xyzDrafts(seed.corners))
-    }
+  if (booth === null && status && seed?.backend) {
+    setBooth(formFrom(seed))
+    const saved = savedCorners(status)
+    setCorners(saved)
+    setDrafts(xyzDrafts(saved))
   }
 
   useEffect(() => {
-    draft = booth ? { booth, corners, brManual, drafts } : null
-  }, [booth, corners, brManual, drafts])
+    draft = booth ? { booth, corners, drafts } : null
+  }, [booth, corners, drafts])
 
   function patch<K extends keyof BoothForm>(key: K, value: BoothForm[K]) {
     setBooth((state) => (state ? { ...state, [key]: value } : state))
   }
 
-  return { booth, corners, setCorners, brManual, setBrManual, drafts, setDrafts, patch }
+  return { booth, corners, setCorners, drafts, setDrafts, patch }
 }
