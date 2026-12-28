@@ -1,0 +1,16 @@
+node_modules/
+
+# Salidas de compilación
+android/.gradle/
+android/build/
+android/app/build/
+android/capacitor-cordova-android-plugins/
+android/app/src/main/assets/public/
+android/local.properties
+*.apk
+
+.idea/
+*.iml
+
+# Lo genera `pnpm run build:movil` en windows/frontend
+www/

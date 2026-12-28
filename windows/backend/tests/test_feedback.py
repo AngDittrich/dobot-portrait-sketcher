@@ -1,9 +1,12 @@
 """El paquete del 30004 se entiende y el lector entrega estado fresco o nada."""
 
+import asyncio
 import socket
 import struct
 import threading
 import time
+
+import pytest
 
 from app.robot import feedback as feedback_ops
 from app.robot.client import MG400Client
@@ -133,3 +136,31 @@ def test_cliente_sin_socket_no_escucha_feedback():
 
     cliente = MG400Client(link=Enlace(), z_draw=-65.0, z_travel=-57.0)
     assert cliente.feedback_status() is None
+
+
+def _cliente_con_lector(edad_s: float, **extra) -> MG400Client:
+    cliente = MG400Client(link=object(), z_draw=-60.0, z_travel=-52.0, **extra)
+    lector = feedback_ops.FeedbackReader("127.0.0.1")
+    lector._store(feedback_ops.parse_packet(_paquete()))
+    lector._stamp -= edad_s
+    cliente._feedback = lector
+    return cliente
+
+
+def test_el_dibujo_sigue_la_punta_sin_preguntar():
+    def preguntar():
+        raise AssertionError("no hacía falta un GetPose()")
+
+    cliente = _cliente_con_lector(0.0)
+    assert asyncio.run(cliente._timed_pose(preguntar)) == (300.0, -20.0, -60.0, 10.0)
+    assert cliente.motion_stats["pose_streamed"] == 1
+    assert cliente.motion_stats["pose_reads"] == 0
+
+
+@pytest.mark.parametrize("caso", [{"edad_s": 0.5}, {"edad_s": 0.0, "tool": 2}, {"edad_s": 0.0, "feedback_pose": False}])
+def test_sin_pose_confiable_se_pregunta(caso):
+    """Paquete viejo, otra herramienta o apagado por configuración."""
+    cliente = _cliente_con_lector(**caso)
+    pose = (1.0, 2.0, 3.0, 4.0)
+    assert asyncio.run(cliente._timed_pose(lambda: pose)) == pose
+    assert cliente.motion_stats["pose_reads"] == 1

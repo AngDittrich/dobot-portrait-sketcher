@@ -136,6 +136,14 @@ class FeedbackReader:
                 return None
             return dict(self._latest)
 
+    def pose(self, max_age_s: float) -> tuple[float, float, float, float] | None:
+        """Pose del último paquete, solo si llegó hace menos de `max_age_s`."""
+        with self._lock:
+            if self._latest is None or time.monotonic() - self._stamp > max_age_s:
+                return None
+            x, y, z, r = self._latest["pose"]
+            return x, y, z, r
+
     def _store(self, parsed: dict) -> None:
         with self._lock:
             self._latest = parsed

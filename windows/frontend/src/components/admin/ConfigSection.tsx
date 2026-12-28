@@ -29,7 +29,7 @@ export function ConfigSection({
   speed: number
   onSpeed: (value: number) => void
 }) {
-  const { booth, corners, brManual, patch } = useBoothForm(status)
+  const { booth, corners, patch } = useBoothForm(status)
   const [saving, setSaving] = useState(false)
   const [collision, setCollision] = useState(2)
   const [speedl, setSpeedl] = useState(50)
@@ -48,7 +48,7 @@ export function ConfigSection({
     if (!booth || saving) return
     setSaving(true)
     try {
-      await actions.saveBooth(settingsFrom(booth, corners, brManual))
+      await actions.saveBooth(settingsFrom(booth, corners, status?.frame?.corners))
     } catch {
       // El aviso ya lo dejó el hook.
     } finally {

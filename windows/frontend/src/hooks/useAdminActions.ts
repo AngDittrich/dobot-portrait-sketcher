@@ -6,6 +6,7 @@ import {
   adminCommand,
   adminGoto,
   adminPose,
+  adminStack,
   adminTestDraw,
   cancelActiveJob,
   saveAdminBooth,
@@ -18,6 +19,7 @@ import type {
   Corners,
   RobotPose,
   SpotId,
+  StackCommand,
 } from '../lib/api'
 
 /**
@@ -38,10 +40,6 @@ export interface AdminActionsOptions {
   onExpired: () => void
   /** Recarga la bitácora (la actividad de `AdminPage`) tras borrarla. */
   reloadActivity?: () => Promise<unknown>
-}
-
-function complete(corners: Partial<Corners>): corners is Corners {
-  return Boolean(corners.tl && corners.tr && corners.bl)
 }
 
 export function useAdminActions(token: string, options: AdminActionsOptions) {
@@ -67,6 +65,19 @@ export function useAdminActions(token: string, options: AdminActionsOptions) {
       }
     },
     [token, onNotice, fail],
+  )
+
+  /** Suelta el modo Continuo y espera a que la punta quede quieta. */
+  const holdStop = useCallback(
+    async (gesture: number): Promise<void> => {
+      try {
+        await adminCommand(token, { action: 'holdstop', gesture })
+      } catch (error) {
+        fail(error, 'el robot no confirmó que se detuvo')
+        throw error
+      }
+    },
+    [token, fail],
   )
 
   /** Borra la bitácora ya cerrada y recarga la actividad. Devuelve cuántos quitó. */
@@ -142,15 +153,9 @@ export function useAdminActions(token: string, options: AdminActionsOptions) {
 
   /** Lleva el brazo con el lápiz arriba a una esquina o al centro. */
   const go = useCallback(
-    async (target: SpotId, corners: Partial<Corners>, liftMm: number, j4?: number): Promise<void> => {
+    async (target: { corner: SpotId; corners: Corners } | { point: CornerPose }, liftMm: number): Promise<void> => {
       try {
-        if (complete(corners)) {
-          await adminGoto(token, { corner: target, corners }, liftMm, j4)
-        } else {
-          const point: CornerPose | undefined = target === 'center' ? undefined : corners[target]
-          if (!point) throw new Error('escribe esa esquina primero')
-          await adminGoto(token, { point }, liftMm, j4)
-        }
+        await adminGoto(token, target, liftMm)
         onNotice('')
       } catch (error) {
         fail(error, 'el brazo no pudo ir a ese punto')
@@ -173,38 +178,13 @@ export function useAdminActions(token: string, options: AdminActionsOptions) {
     }
   }, [token, onNotice, fail])
 
-  /** Recorre el marco de una hoja estándar, centrado en las esquinas enseñadas. */
-  const markSheet = useCallback(
-    async (sheet: string, corners: Partial<Corners> | undefined, liftMm: number, j4?: number): Promise<void> => {
-      try {
-        const area = await adminArea(token, {
-          sheet,
-          corners: corners && complete(corners) ? corners : undefined,
-          lift_mm: liftMm,
-          j4,
-        })
-        onNotice(
-          `Marco de ${area.label}: ${Math.round(area.width_mm)} × ${Math.round(area.height_mm)} mm, centrado en las esquinas, con el lápiz arriba.`,
-        )
-      } catch (error) {
-        fail(error, 'no se pudo marcar el marco')
-        throw error
-      }
-    },
-    [token, onNotice, fail],
-  )
-
   /** Recorre las cuatro esquinas de la hoja enseñada, con el lápiz arriba. */
   const tracePerimeter = useCallback(
-    async (corners: Partial<Corners> | undefined, liftMm: number, j4?: number): Promise<void> => {
+    async (corners: Corners, liftMm: number): Promise<void> => {
       try {
-        const area = await adminArea(token, {
-          corners: corners && complete(corners) ? corners : undefined,
-          lift_mm: liftMm,
-          j4,
-        })
+        const area = await adminArea(token, { corners, lift_mm: liftMm })
         onNotice(
-          `Perímetro de las esquinas de esta pantalla: ${Math.round(area.width_mm)} × ${Math.round(area.height_mm)} mm, con el lápiz arriba.`,
+          `Borde recorrido: ${Math.round(area.width_mm)} × ${Math.round(area.height_mm)} mm, con el lápiz arriba.`,
         )
       } catch (error) {
         fail(error, 'no se pudo recorrer el perímetro')
@@ -217,21 +197,28 @@ export function useAdminActions(token: string, options: AdminActionsOptions) {
   /** Escribe SYSCOM en el centro de la hoja enseñada. */
   const drawTest = useCallback(
     async (
-      corners: Partial<Corners> | undefined,
-      liftMm: number,
-      marginMm: number,
-      j4?: number,
+      corners: Corners,
+      pace: { lift_mm: number; margin_mm: number; speed_factor: number; cp_draw: number },
     ): Promise<void> => {
       try {
-        await adminTestDraw(token, {
-          corners: corners && complete(corners) ? corners : undefined,
-          lift_mm: liftMm,
-          margin_mm: marginMm,
-          j4,
-        })
+        await adminTestDraw(token, { corners, ...pace })
         onNotice('Dibujando SYSCOM en el centro de la hoja.')
       } catch (error) {
         fail(error, 'no se pudo dibujar la prueba')
+        throw error
+      }
+    },
+    [token, onNotice, fail],
+  )
+
+  /** Pila de hojas: registrar, recargar, corregir o medir. */
+  const stack = useCallback(
+    async (command: StackCommand, done: string): Promise<void> => {
+      try {
+        await adminStack(token, command)
+        onNotice(done)
+      } catch (error) {
+        fail(error, 'no se pudo cambiar la pila')
         throw error
       }
     },
@@ -279,7 +266,7 @@ export function useAdminActions(token: string, options: AdminActionsOptions) {
   const teachCorner = useCallback(
     async (label: string): Promise<RobotPose> => {
       const pose = await readPose()
-      onNotice(`Esquina ${label} tomada. Falta Guardar cabina.`)
+      onNotice(`Esquina ${label} tomada. Falta guardar la calibración.`)
       return pose
     },
     [readPose, onNotice],
@@ -287,6 +274,7 @@ export function useAdminActions(token: string, options: AdminActionsOptions) {
 
   return {
     send,
+    holdStop,
     note: onNotice,
     clearLogs,
     cancelDraw,
@@ -295,9 +283,9 @@ export function useAdminActions(token: string, options: AdminActionsOptions) {
     homeJ4,
     go,
     markArea,
-    markSheet,
     tracePerimeter,
     drawTest,
+    stack,
     saveBooth,
     readPose,
     teachCorner,

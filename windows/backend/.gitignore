@@ -20,3 +20,5 @@ debug_air/
 # Pruebas de comparacion de modelos (descartables)
 .tmp-*
 bakeoff/
+.venv-prueba/
+data/pruebas_aire/

@@ -230,6 +230,7 @@ def test_el_dibujo_expone_tiempos_y_ordenes_saltadas():
         "queue_s": pytest.approx(0.0, abs=0.1),
         "skipped_orders": 0,
         "pose_reads": 0,
+        "pose_streamed": 0,
         "pose_s": 0.0,
         "pose_max_s": 0.0,
         "long_waits": 0,

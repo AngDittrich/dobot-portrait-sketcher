@@ -23,13 +23,23 @@ from app.pipeline.vectorize import (  # noqa: E402
     estimate_seconds,
     prune_to_budget,
 )
-from app.robot.client import MockRobotClient, PACE_EFFICIENCY, effective_speed_mm_s  # noqa: E402
+from app.robot.client import (  # noqa: E402
+    GLOBAL_SPEED_PERCENT,
+    MEASURED_GLOBAL_PERCENT,
+    PACE_EFFICIENCY,
+    MG400Client,
+    MockRobotClient,
+    effective_speed_mm_s,
+    pace_gap_s,
+)
 from app.main import remaining_eta_seconds  # noqa: E402
 
 
 def _seg(distance_mm: float, speed_mm_s: float) -> float:
-    rate = effective_speed_mm_s(distance_mm, speed_mm_s, BOOTH_ACC_MM_S2) * PACE_EFFICIENCY
-    return distance_mm / rate
+    # La cabina dibuja con SpeedFactor(100); las cifras se midieron al 20.
+    scale = GLOBAL_SPEED_PERCENT / MEASURED_GLOBAL_PERCENT
+    rate = effective_speed_mm_s(distance_mm, speed_mm_s * scale, BOOTH_ACC_MM_S2 * scale)
+    return distance_mm / (rate * PACE_EFFICIENCY)
 
 
 def test_la_velocidad_es_la_medida_en_el_robot() -> None:
@@ -48,6 +58,14 @@ def test_estimate_seconds_usa_la_fisica_de_la_cabina() -> None:
     )
 
     assert estimate_seconds(trazos, 100, target_width_mm=140.0) == pytest.approx(esperado, rel=0.02)
+
+
+def test_el_estimador_y_el_cliente_usan_la_misma_fisica() -> None:
+    cliente = MG400Client(link=object(), z_draw=-167.0, z_travel=-160.0, speed_factor=50)
+    trazo = [np.array([[0.0, 0.0], [5.0, 0.0]])]
+
+    ritmo = pace_gap_s(5.0, cliente._mm_s(50), cliente._acc())
+    assert estimate_seconds(trazo, 100, target_width_mm=100.0) == pytest.approx(ritmo)
 
 
 def test_el_simulador_usa_la_velocidad_medida_del_robot() -> None:

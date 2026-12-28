@@ -33,3 +33,12 @@ def test_un_papel_en_blanco_no_se_calca() -> None:
     blanco = np.full((40, 40, 3), 255, np.uint8)
     with pytest.raises(ValueError, match="líneas oscuras"):
         build_sketch(blanco, SketchParams(), source="ink")
+
+
+def test_un_dibujo_ya_hecho_puede_llevar_el_rotulo() -> None:
+    sin = build_sketch(_linea(), SketchParams(), source="ink")
+    con = build_sketch(_linea(), SketchParams(), source="ink", caption=True)
+
+    assert con["stats"]["ai"]["provider"] == "tinta"
+    assert len(con["strokes"]) > len(sin["strokes"]) + 10
+    assert con["stats"]["height"] > sin["stats"]["height"]

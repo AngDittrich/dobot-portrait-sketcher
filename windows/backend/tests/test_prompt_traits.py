@@ -1,11 +1,11 @@
-"""El prompt de caricatura solo acepta ids conocidos."""
+"""El prompt solo acepta ids conocidos."""
 
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app.pipeline.providers import PROMPT, build_prompt  # noqa: E402
+from app.pipeline.providers import PROMPT, build_prompt, resolve_style  # noqa: E402
 
 
 def test_sin_rasgos_es_el_prompt_base():
@@ -30,14 +30,17 @@ def test_oficio_y_accesorio_nuevos():
     assert "no-existe" not in prompt
 
 
-def test_estilo_conocido_cambia_el_inicio():
-    anime = build_prompt([], "anime")
-    assert "anime line art" in anime
-    assert "NO hatching" in anime
-    assert "Slightly exaggerate" not in anime
+def test_pide_los_dos_estilos_en_una_sola_imagen():
+    assert "LEFT HALF: a faithful minimal portrait" in PROMPT
+    assert "RIGHT HALF: minimal anime line art" in PROMPT
+    assert "Do not draw a dividing line" in PROMPT
+    assert "caricature" not in PROMPT and "cartoon" not in PROMPT
 
 
-def test_estilo_desconocido_sigue_siendo_caricatura():
-    assert build_prompt(None, "oleo") == PROMPT
-    assert build_prompt(["chef"], "caricatura") != PROMPT
-    assert "plain toque" in build_prompt(["chef"], "retrato")
+def test_los_rasgos_van_en_los_dos_dibujos():
+    assert "to both drawings" in build_prompt(["chef"])
+
+
+def test_un_estilo_que_ya_no_existe_cae_en_retrato():
+    assert resolve_style("anime") == "anime"
+    assert resolve_style("caricatura") == resolve_style(None) == "retrato"

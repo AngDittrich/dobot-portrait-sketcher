@@ -28,7 +28,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from app.pipeline import framing
+
 ROOT = Path(__file__).resolve().parents[2]
+FACE_MODEL_NAME = "face_detection_yunet_2023mar.onnx"
 DEFAULT_TIMEOUT_S = 25.0
 # El servidor espera a OpenRouter hasta 90 s. Un corte más corto deja la
 # generación cobrada y la cabina cae al respaldo sin el dibujo.
@@ -46,8 +49,17 @@ INK_THRESHOLD = 180
 GAP_CLOSE_PX = 3
 OUTPUT_WIDTH = 768
 OUTPUT_HEIGHT = 1024
+# Cada mitad de una imagen 1K se amplía a este alto antes de trazarla: es el que
+# tenía un dibujo solo, y a él están medidos los largos y huecos del trazador.
+PANEL_HEIGHT = 1200
+# Dónde se busca el corte entre los dos dibujos, en fracción del ancho.
+SPLIT_BAND = (0.38, 0.62)
+# Lo mismo cuando los dos dibujos se tocan (visto con bata y con moño).
+TOUCHING_BAND = (0.485, 0.515)
+# Una columna con tinta en más de esta parte del alto es una raya divisoria.
+DIVIDER_SHARE = 0.6
 
-# Caricatura de pocos trazos. Las reglas de tinta existen por defectos ya vistos
+# Las reglas de tinta existen por defectos ya vistos
 # en papel: tramado, texto de la camiseta y barba inventada. No se sueltan.
 # La lista de identidad no es decorativa. Sin ella el modelo entrega a un
 # pariente más guapo: le puso barba a quien tenía tres días de vello y le alargó
@@ -75,8 +87,7 @@ FIDELITY_RULES = """FIDELITY RULES, most important:
 - Glasses, if worn, keep their real shape and thickness and never cover or
   hide the eyes."""
 
-# Reglas que valen para los cuatro estilos; antes solo las llevaba el prompt
-# por defecto. El pelo se perdió una vez por pedir "menos líneas": salió un
+# Reglas que valen para los dos estilos. El pelo se perdió una vez por pedir "menos líneas": salió un
 # calvo con tres pelos y el visitante no se reconoció.
 DRAWING_RULES = """DRAWING RULES:
 - Single-weight pure black lines on pure white paper. No gray, no gradient,
@@ -94,58 +105,34 @@ DRAWING_RULES = """DRAWING RULES:
 - Plain white background, nothing else in the frame: no border, no vignette.
 - Clothing is blank: the collar and one or two fold lines at most. No wrinkles,
   no fabric pattern, no cloth texture.
-- The whole head and shoulders must fit inside the frame.
+- The whole head and shoulders must fit inside each half.
 - An added costume or hat is a few simple outlines, never a detailed drawing,
   and it never covers the face or the eyes."""
 
 RULES = "\n\n" + FIDELITY_RULES + "\n\n" + DRAWING_RULES
 
-CARICATURE_OPENING = """Redraw this photograph as a bold, playful black ink caricature on plain
-white paper.
+# Los dos estilos salen en una sola imagen, lado a lado y en este orden: el
+# visitante compara ambos y así se paga una consulta y no dos.
+DEFAULT_STYLE = "retrato"
+STYLES = ("retrato", "anime")
 
-Make the character bigger than life. Pick the two features that already stand
-out in the photo, such as a big nose, a round chin, strong eyebrows or full
-cheeks, and draw them clearly oversized. Use loose, confident hand-drawn
-outlines, a touch imperfect on purpose, with one bold weight instead of many
-thin lines.
+PAIR_OPENING = """Redraw this photograph as two separate black ink line drawings of the same
+person, side by side on one plain white sheet.
 
-The exaggeration is only the size of those features. Exaggerate the nose, the
-chin or the cheeks, and nothing else. The eyes are never enlarged, shrunk or
-moved, with or without glasses: they keep their exact position, size and
-distance so the person is still recognizable. The expression stays the one in
-the photo: if the person is not smiling there, the drawing does not smile
-either, and the mouth keeps its real shape. Nothing is added that is not
-already in the photo.
+LEFT HALF: a faithful minimal portrait. Do not exaggerate anything: same
+proportions, same expression and the same pose as in the photo.
 
-The character can be whimsical, but the paper stays a drawing: black lines on
-white, no color, no shading, no scenery, no sky, no clouds and no background of
-any kind."""
+RIGHT HALF: minimal anime line art of that same person in the same pose. Larger
+expressive eyes with a visible pupil, a smaller nose and mouth, and the hair as
+a few clean locks that keep its real shape. No screentones.
 
-PROMPT = CARICATURE_OPENING + RULES
+LAYOUT, very important:
+- Exactly two drawings of the same size, each one centered in its own half.
+- A wide empty strip of white paper separates them. No line, hair, shoulder or
+  clothing touches or crosses the middle of the sheet.
+- Do not draw a dividing line, a frame or a label."""
 
-# El visitante elige uno. Un id desconocido vuelve a la caricatura.
-DEFAULT_STYLE = "caricatura"
-STYLE_OPENINGS = {
-    "retrato": (
-        "Redraw this photograph as a faithful minimal black ink portrait "
-        "on plain white paper.\n\n"
-        "Do not exaggerate anything: same proportions, same expression and the "
-        "same pose as in the photo."
-    ),
-    "anime": (
-        "Redraw this photograph as minimal black ink anime line art "
-        "on plain white paper.\n\n"
-        "Larger expressive eyes with a visible pupil, a smaller nose and mouth, "
-        "and the hair as a few clean locks that keep its real shape. No screentones."
-    ),
-    "cartoon": (
-        "Redraw this photograph as a simple black ink cartoon "
-        "on plain white paper.\n\n"
-        "Rounder shapes and fewer, bolder outlines, but the expression stays "
-        "the one in the photo, the hair keeps its real shape and volume, and the "
-        "eyes stay open with a visible pupil."
-    ),
-}
+PROMPT = PAIR_OPENING + RULES
 
 # Ids que manda la cabina. Texto libre del visitante no entra al prompt.
 EAR_SIDES = ("left", "right")
@@ -180,7 +167,7 @@ TRAIT_SLOTS = {
     "chef": ("head", "body"),
     "medico": ("body",),
     "astronauta": ("head", "body"),
-    "musico": ("ears", "body"),
+    "musico": ("head", "ears", "body"),
     "piloto": ("head", "body"),
     "bombero": ("head", "body"),
     "cientifico": ("body",),
@@ -192,15 +179,13 @@ TRAIT_SLOTS = {
     "mono": ("neck",),
     "flor": ("hair",),
     "aretes": ("ears",),
-    "diadema": ("hair",),
+    "diadema": ("hair", "head"),
 }
 
 
 def resolve_style(style: str | None) -> str:
-    """Caricatura si no eligieron, o si el id no existe."""
-    if style in STYLE_OPENINGS or style == DEFAULT_STYLE:
-        return style or DEFAULT_STYLE
-    return DEFAULT_STYLE
+    """Retrato si no eligieron, o si el id no existe."""
+    return style if style in STYLES else DEFAULT_STYLE
 
 
 def filter_traits(traits: list[str] | None) -> list[str]:
@@ -225,26 +210,22 @@ def filter_traits(traits: list[str] | None) -> list[str]:
 
 def build_prompt(
     traits: list[str] | None = None,
-    style: str | None = None,
     ear_side: str | None = None,
 ) -> str:
-    """Estilo elegido más los rasgos conocidos. Ids que no están en el mapa se ignoran.
+    """Los dos estilos más los rasgos conocidos. Ids que no están en el mapa se ignoran.
 
     El lado de la flor se pide explícito: con "one ear" el modelo elegía
     siempre el mismo y todos los retratos salían iguales. Sin `ear_side` se
     sortea por visita.
     """
-    chosen = resolve_style(style)
-    opening = CARICATURE_OPENING if chosen == DEFAULT_STYLE else STYLE_OPENINGS[chosen]
-    base = opening + RULES
     side = ear_side if ear_side in EAR_SIDES else random.choice(EAR_SIDES)
     extras = [TRAIT_LINES[trait].format(ear=side) for trait in filter_traits(traits)]
     if not extras:
-        return base
+        return PROMPT
     lines = "\n".join(f"- {line}" for line in extras)
     return (
-        base.rstrip()
-        + "\n\nADD ONLY THESE, in the same simple black line, and change nothing else:\n"
+        PROMPT
+        + "\n\nADD ONLY THESE to both drawings, in the same simple black line, and change nothing else:\n"
         + lines
         + "\n"
     )
@@ -311,7 +292,7 @@ def prepare_reference(
     height_in, width_in = image.shape[:2]
     cropped = image
     face_box: tuple[float, float, float, float] | None = None
-    model_path = (models_dir or (ROOT / "models")) / "face_detection_yunet_2023mar.onnx"
+    model_path = (models_dir or (ROOT / "models")) / FACE_MODEL_NAME
     if model_path.exists():
         detector = cv2.FaceDetectorYN.create(
             str(model_path), "", (width_in, height_in), 0.6, 0.3, 5000
@@ -393,8 +374,46 @@ def _request_image(
 # ---------------------------------------------------------------------------
 
 
-def mask_from_png(png: bytes, ink_threshold: int = INK_THRESHOLD) -> np.ndarray:
-    """PNG del modelo -> máscara de tinta (255 = línea).
+def split_pair(png: bytes) -> tuple[np.ndarray, np.ndarray]:
+    """Imagen con los dos dibujos -> (izquierdo, derecho), ya ampliados.
+
+    El modelo no siempre respeta la mitad exacta, así que se corta por el centro
+    del hueco en blanco más ancho de la zona central. Si se tocan, se corta por
+    donde haya menos tinta.
+    """
+    image = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR)
+    if image is None:
+        raise SketchProviderError("el modelo devolvió un PNG ilegible")
+    height, width = image.shape[:2]
+    start, stop = (int(width * share) for share in SPLIT_BAND)
+    ink = _drop_specks((cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) <= INK_THRESHOLD).astype(np.uint8) * 255, 6)
+    # Se pidió sin raya en medio; si aun así la dibuja, el robot no debe trazarla.
+    for column in np.flatnonzero((ink[:, start:stop] > 0).mean(axis=0) > DIVIDER_SHARE) + start:
+        image[:, max(0, column - 3) : column + 4] = 255
+        ink[:, max(0, column - 3) : column + 4] = 0
+    columns = np.count_nonzero(ink[:, start:stop], axis=0)
+    if columns.min() > 0:
+        # Los hombros se tocan: no hay hueco. El modelo reparte bien las mitades,
+        # así que se corta junto al centro y no dentro de una de las personas.
+        start, stop = (int(width * share) for share in TOUCHING_BAND)
+        columns = np.count_nonzero(ink[:, start:stop], axis=0)
+    lowest = np.flatnonzero(columns == columns.min())
+    gaps = np.split(lowest, np.flatnonzero(np.diff(lowest) > 1) + 1)
+    # A igual ancho gana el más cercano al centro.
+    gap = max(gaps, key=lambda g: (len(g), -abs(g.mean() + start - width / 2)))
+    cut = start + int(round(float(gap.mean())))
+    if not ink[:, :cut].any() or not ink[:, cut:].any():
+        raise SketchProviderError("el modelo no entregó los dos dibujos")
+    scale = max(1.0, PANEL_HEIGHT / height)
+    left, right = (
+        cv2.resize(half, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+        for half in (image[:, :cut], image[:, cut:])
+    )
+    return left, right
+
+
+def mask_from_drawing(image: np.ndarray, ink_threshold: int = INK_THRESHOLD) -> np.ndarray:
+    """Dibujo del modelo -> máscara de tinta (255 = línea).
 
     El umbral es fijo y generoso (todo lo que no sea papel cuenta como tinta)
     porque el modelo no siempre dibuja igual: a una cara con gafas y barba le
@@ -407,9 +426,6 @@ def mask_from_png(png: bytes, ink_threshold: int = INK_THRESHOLD) -> np.ndarray:
     El cierre de 3 px vuelve a pegar los huecos de un píxel que deja la línea
     fina al binarizarse; sin él el contorno se corta y el ojo sale abierto.
     """
-    image = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR)
-    if image is None:
-        raise SketchProviderError("el modelo devolvió un PNG ilegible")
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     gray = cv2.GaussianBlur(gray, (3, 3), 0)
     mask = (gray <= max(1, min(254, ink_threshold))).astype(np.uint8) * 255
@@ -418,8 +434,10 @@ def mask_from_png(png: bytes, ink_threshold: int = INK_THRESHOLD) -> np.ndarray:
     return _drop_specks(mask, min_area=6)
 
 
-def _dump_debug(png: bytes, mask: np.ndarray, reference: np.ndarray, meta: dict) -> None:
-    """Guarda referencia, PNG del modelo y máscara si `SKETCH_DEBUG_DIR` existe.
+def _dump_debug(
+    png: bytes, masks: dict[str, np.ndarray], reference: np.ndarray, meta: dict
+) -> None:
+    """Guarda referencia, PNG del modelo y máscaras si `SKETCH_DEBUG_DIR` existe.
 
     Sirve para reproducir un caso raro (una cara que salió en guiones) sin
     gastar otra llamada a la API. Apagado por defecto: en la expo no se escribe
@@ -434,7 +452,8 @@ def _dump_debug(png: bytes, mask: np.ndarray, reference: np.ndarray, meta: dict)
     model = str(meta.get("model") or "modelo").replace("/", "_")
     cv2.imwrite(str(folder / f"{stamp}_{model}_reference.png"), reference)
     (folder / f"{stamp}_{model}_raw.png").write_bytes(png)
-    cv2.imwrite(str(folder / f"{stamp}_{model}_mask.png"), mask)
+    for style, mask in masks.items():
+        cv2.imwrite(str(folder / f"{stamp}_{model}_mask_{style}.png"), mask)
 
 
 def _drop_specks(mask: np.ndarray, min_area: int) -> np.ndarray:
@@ -463,20 +482,41 @@ def available_providers(settings: Settings | None = None) -> dict[str, bool]:
     }
 
 
-def generate_mask(
+@dataclass(frozen=True)
+class Drawing:
+    """Un estilo listo para trazar."""
+
+    mask: np.ndarray
+    meta: dict
+    # Imágenes previas al trazado. No viajan al visitante: van al archivo.
+    stages: dict[str, np.ndarray | bytes]
+
+
+def drawings_from_png(
+    png: bytes, meta: dict, stages: dict[str, np.ndarray | bytes], models_dir: Path | None = None
+) -> dict[str, Drawing]:
+    """La imagen del modelo, recién llegada o del archivo -> un dibujo por estilo."""
+    panels = dict(zip(STYLES, split_pair(png), strict=True))
+    face_model = (models_dir or (ROOT / "models")) / FACE_MODEL_NAME
+    return {
+        style: Drawing(
+            mask_from_drawing(panel),
+            {**meta, "style": style, "face_box": framing.find_face(panel, face_model)},
+            {**stages, "03-ia.png": png},
+        )
+        for style, panel in panels.items()
+    }
+
+
+def generate_drawings(
     image: np.ndarray,
     settings: Settings | None = None,
     models_dir: Path | None = None,
     traits: list[str] | None = None,
-    style: str | None = None,
-) -> tuple[np.ndarray, dict, dict[str, np.ndarray | bytes]]:
-    """Foto -> máscara de tinta, metadatos y las imágenes previas al trazado.
-
-    El tercer valor lleva el recorte enviado al modelo y el PNG crudo. No
-    viaja en la respuesta al visitante: `build_sketch` lo guarda en el archivo.
-    """
+) -> dict[str, Drawing]:
+    """Foto -> un dibujo por estilo, con una sola consulta al modelo."""
     settings = settings or load_settings()
-    prompt = build_prompt(traits, style)
+    prompt = build_prompt(traits)
     providers = available_providers(settings)
 
     if settings.provider == "auto":
@@ -505,19 +545,20 @@ def generate_mask(
                 continue
             try:
                 png, meta = _request_image(settings, model, reference, prompt)
-                mask = mask_from_png(png)
+                drawings = drawings_from_png(png, {}, {}, models_dir)
             except SketchProviderError as exc:
                 errors.append(str(exc))
                 continue
-            _dump_debug(png, mask, reference, meta)
+            _dump_debug(png, {style: item.mask for style, item in drawings.items()}, reference, meta)
             meta["traits"] = [trait for trait in traits or [] if trait in TRAIT_LINES]
-            meta["style"] = resolve_style(style)
             meta["reference_sha"] = hashlib.sha256(reference.tobytes()).hexdigest()[:12]
             meta["size"] = f"{reference.shape[1]}x{reference.shape[0]}"
-            meta["face_box"] = list(face_box) if face_box is not None else None
             marked = reference.copy()
             if face_box is not None:
                 x, y, w, h = (int(round(value)) for value in face_box)
                 cv2.rectangle(marked, (x, y), (x + w, y + h), (40, 70, 220), 2)
-            return mask, meta, {"02-referencia.png": marked, "03-ia.png": png}
+            return {
+                style: Drawing(item.mask, {**meta, **item.meta}, {"02-referencia.png": marked, **item.stages})
+                for style, item in drawings.items()
+            }
     raise SketchProviderError("; ".join(errors) or "sin proveedores")

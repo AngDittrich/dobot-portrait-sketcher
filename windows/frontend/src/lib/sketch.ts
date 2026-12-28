@@ -10,6 +10,8 @@
  */
 
 import { postSketch } from './api'
+import type { SketchResponse } from './api'
+import type { DrawingStyleId } from './drawingStyles'
 
 /** Ancho máximo de trabajo: suficiente para pantalla y ágil para el blur. */
 const MAX_WIDTH = 1024
@@ -27,38 +29,49 @@ export interface SketchStroke {
 
 /** Lo que necesita la cabina: la imagen y los trazos que la forman. */
 export interface SketchDetail {
+  /** `null` si se dibujó en el navegador: el robot no lo tiene. */
+  id: string | null
+  /** Las líneas las puso la IA, no el método de respaldo. */
+  ai: boolean
   image: string
   strokes: SketchStroke[]
 }
 
+/** Un boceto por estilo. Sin IA solo viene el que se eligió. */
+export type StyleSketches = Partial<Record<DrawingStyleId, SketchDetail>>
+
 /**
- * Boceto del backend, con sus trazos. Si el backend no responde se cae al
- * sketch local, que no trae trazos (la cabina lo muestra como imagen fija).
+ * Los bocetos del backend, con sus trazos: los dos estilos salen de una sola
+ * consulta a la IA. Si el backend no responde se cae al sketch local, que no
+ * trae trazos (la cabina lo muestra como imagen fija).
  */
-export async function generateSketchDetail(
+export async function generateStyleSketches(
   photoDataUrl: string,
-  traits: string[] = [],
-  style = 'caricatura',
-): Promise<SketchDetail> {
+  traits: string[],
+  style: DrawingStyleId,
+): Promise<StyleSketches> {
   try {
-    const result = await postSketch(photoDataUrl, traits, style)
-    return { image: result.image, strokes: result.strokes ?? [] }
+    const { others, ...first } = await postSketch(photoDataUrl, { traits, style })
+    const sketches: StyleSketches = { [style]: detailOf(first) }
+    for (const [id, sketch] of Object.entries(others ?? {})) {
+      sketches[id as DrawingStyleId] = detailOf(sketch)
+    }
+    return sketches
   } catch (error) {
     console.warn('El backend no respondió; se usa el sketch local.', error)
-    return { image: await generateSketchLocal(photoDataUrl), strokes: [] }
+    const image = await generateSketchLocal(photoDataUrl)
+    return { [style]: { id: null, image, strokes: [], ai: false } }
   }
 }
 
-/**
- * Boceto del backend. Si el backend no responde se cae al sketch local,
- * para que la demo siga viva sin el servidor levantado.
- */
-export async function generateSketch(
-  photoDataUrl: string,
-  traits: string[] = [],
-  style = 'caricatura',
-): Promise<string> {
-  return (await generateSketchDetail(photoDataUrl, traits, style)).image
+function detailOf(result: SketchResponse): SketchDetail {
+  const provider = result.stats?.ai?.provider
+  return {
+    id: result.id,
+    ai: Boolean(provider) && provider !== 'xdog',
+    image: result.image,
+    strokes: result.strokes ?? [],
+  }
 }
 
 /** Versión 100 % local en el navegador (canvas). */

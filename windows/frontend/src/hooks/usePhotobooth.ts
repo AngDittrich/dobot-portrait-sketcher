@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import type Webcam from 'react-webcam'
-import { getJob, getLastSketchId, postJob, cancelActiveJob } from '../lib/api'
-import { generateSketchDetail, type SketchDetail, type SketchStroke } from '../lib/sketch'
+import { getJob, postJob, cancelActiveJob } from '../lib/api'
+import {
+  generateStyleSketches,
+  type SketchDetail,
+  type StyleSketches,
+} from '../lib/sketch'
 import { EMPTY_TRAITS, selectedTraitIds, toggleTrait } from '../lib/traits'
 import type { TraitGroup, TraitSelection } from '../lib/traits'
 import { DEFAULT_STYLE, isDrawingStyle } from '../lib/drawingStyles'
@@ -12,11 +16,12 @@ import type { DrawingStyleId } from '../lib/drawingStyles'
  * Wizard de la cabina, conectado al backend de main.
  *
  *   attract → camera → countdown → capture → review → style
- *        → reveal → confirm → drawing → thanks → attract
+ *        → reveal → style → drawing → thanks → attract
  *                                     ↘ robotError → drawing | attract
  *
  * La foto se muestra antes de gastar un token. La IA corre al salir de
- * style, con los rasgos elegidos. Al pulsar ¡SÍ! se crea el trabajo del robot.
+ * style, con los rasgos elegidos, y vuelve ahí con el retrato en los dos
+ * estilos para elegir uno. Al pulsar ¡SÍ! se crea el trabajo del robot.
  */
 
 export type PhotoboothStatus =
@@ -27,7 +32,6 @@ export type PhotoboothStatus =
   | 'review'
   | 'style'
   | 'reveal'
-  | 'confirm'
   | 'drawing'
   | 'thanks'
   | 'robotError'
@@ -53,9 +57,8 @@ interface PhotoboothState {
   photo: string | null
   traits: TraitSelection
   styleId: DrawingStyleId
-  sketch: string | null
-  /** Trazos del boceto, para ir pintándolos mientras el robot dibuja. */
-  strokes: SketchStroke[]
+  /** Un boceto por estilo; en pantalla va el de `styleId`. */
+  sketches: StyleSketches
   /** Progreso 0..1 del reveal (iris + transformación a sketch). */
   progress: number
   toast: ToastData | null
@@ -74,7 +77,7 @@ type Action =
   | { type: 'STYLE'; id: DrawingStyleId }
   | { type: 'CONTINUE' }
   | { type: 'PROGRESS'; value: number }
-  | { type: 'REVEALED'; sketch: string; strokes: SketchStroke[] }
+  | { type: 'REVEALED'; sketches: StyleSketches }
   | { type: 'DRAW' }
   | { type: 'ROBOT_FAILED' }
   | { type: 'THANKS' }
@@ -104,6 +107,9 @@ export const THANKS_MS = 8000
 export const SECTION_TIMEOUT_MS = 3 * 60 * 1000
 export const TOAST_MS = 3200
 
+/** Fija, para que la hoja no se redibuje en cada tic. */
+const NO_STROKES: SketchDetail['strokes'] = []
+
 const CAMERA_FLOW: PhotoboothStatus[] = [
   'camera',
   'countdown',
@@ -111,11 +117,10 @@ const CAMERA_FLOW: PhotoboothStatus[] = [
   'review',
   'style',
   'reveal',
-  'confirm',
 ]
 
 /** Pantallas que esperan una decisión. Ahí se ve el anillo. */
-const WAITING: PhotoboothStatus[] = ['camera', 'review', 'style', 'confirm']
+const WAITING: PhotoboothStatus[] = ['camera', 'review', 'style']
 
 const initialState: PhotoboothState = {
   status: 'attract',
@@ -123,26 +128,30 @@ const initialState: PhotoboothState = {
   photo: null,
   traits: EMPTY_TRAITS,
   styleId: DEFAULT_STYLE,
-  sketch: null,
-  strokes: [],
+  sketches: {},
   progress: 0,
   toast: null,
   celebrationId: 0,
 }
 
-function cleared(status: PhotoboothStatus, extra?: Partial<PhotoboothState>): PhotoboothState {
+function cleared(state: PhotoboothState, status: PhotoboothStatus, toast: ToastData | null = null): PhotoboothState {
   return {
     ...initialState,
     status,
-    celebrationId: extra?.celebrationId ?? 0,
-    toast: extra?.toast ?? null,
+    celebrationId: state.celebrationId,
+    toast,
   }
+}
+
+/** Con el retrato hecho ya no se cambian los rasgos: sería otra consulta. */
+function isDrawn({ sketches }: PhotoboothState): boolean {
+  return Object.keys(sketches).length > 0
 }
 
 function reducer(state: PhotoboothState, action: Action): PhotoboothState {
   switch (action.type) {
     case 'BEGIN':
-      return cleared('camera', { celebrationId: state.celebrationId })
+      return cleared(state, 'camera')
     case 'START':
       return { ...state, status: 'countdown', countdown: COUNTDOWN_FROM }
     case 'RELEASE':
@@ -157,8 +166,7 @@ function reducer(state: PhotoboothState, action: Action): PhotoboothState {
         photo: action.photo,
         traits: EMPTY_TRAITS,
         styleId: DEFAULT_STYLE,
-        sketch: null,
-        strokes: [],
+        sketches: {},
         progress: 0,
       }
     case 'REVIEW':
@@ -167,22 +175,28 @@ function reducer(state: PhotoboothState, action: Action): PhotoboothState {
       if (state.status !== 'review') return state
       return { ...state, status: 'style' }
     case 'TOGGLE': {
-      if (state.status !== 'style') return state
+      if (state.status !== 'style' || isDrawn(state)) return state
       // toggleTrait retira lo que se encimaría: bombero ya lleva casco.
       return { ...state, traits: toggleTrait(state.traits, action.group, action.id) }
     }
     case 'STYLE':
-      if (state.status !== 'style' || !isDrawingStyle(action.id)) return state
+      if (!isDrawingStyle(action.id)) return state
+      if (state.status !== 'style') return state
       return { ...state, styleId: action.id }
     case 'CONTINUE':
-      if (state.status !== 'style') return state
-      return { ...state, status: 'reveal', sketch: null, strokes: [], progress: 0 }
+      if (state.status !== 'style' || isDrawn(state)) return state
+      return { ...state, status: 'reveal', sketches: {}, progress: 0 }
     case 'PROGRESS':
       return { ...state, progress: action.value }
     case 'REVEALED':
-      return { ...state, status: 'confirm', sketch: action.sketch, strokes: action.strokes, progress: 1 }
+      return {
+        ...state,
+        status: 'style',
+        sketches: action.sketches,
+        progress: 1,
+      }
     case 'DRAW':
-      if (state.status !== 'confirm' && state.status !== 'robotError') return state
+      if (!(state.status === 'style' && isDrawn(state)) && state.status !== 'robotError') return state
       return { ...state, status: 'drawing' }
     case 'ROBOT_FAILED':
       if (state.status !== 'drawing') return state
@@ -190,13 +204,10 @@ function reducer(state: PhotoboothState, action: Action): PhotoboothState {
     case 'THANKS':
       return { ...state, status: 'thanks', celebrationId: state.celebrationId + 1 }
     case 'RETAKE':
-      return cleared('camera', { celebrationId: state.celebrationId })
+      return cleared(state, 'camera')
     case 'TIMEOUT':
     case 'ATTRACT':
-      return cleared('attract', {
-        celebrationId: state.celebrationId,
-        toast: action.type === 'ATTRACT' ? action.toast : null,
-      })
+      return cleared(state, 'attract', action.type === 'ATTRACT' ? action.toast : null)
     case 'TOAST':
       return { ...state, toast: action.toast }
     case 'DISMISS_TOAST':
@@ -212,6 +223,9 @@ function makeToast(kind: ToastData['kind'], message: string): ToastData {
 
 export function usePhotobooth(webcamRef: RefObject<Webcam | null>) {
   const [state, dispatch] = useReducer(reducer, initialState)
+  // Si la IA falló solo hay un dibujo, el local, y vale para los dos estilos.
+  const sketch = state.sketches[state.styleId] ?? Object.values(state.sketches)[0]
+  const sketchId = sketch?.id ?? null
   const [robotJob, setRobotJob] = useState<RobotJob | null>(null)
   const robotTimer = useRef<number | null>(null)
 
@@ -255,21 +269,21 @@ export function usePhotobooth(webcamRef: RefObject<Webcam | null>) {
     if (state.status !== 'reveal' || !state.photo) return
 
     let cancelled = false
-    let sketchResult: SketchDetail | null = null
+    let sketchResult: StyleSketches | null = null
     let sketchReady = false
     let progressDone = false
 
     const maybeFinish = () => {
       if (!cancelled && sketchReady && progressDone && sketchResult) {
-        dispatch({ type: 'REVEALED', sketch: sketchResult.image, strokes: sketchResult.strokes })
+        dispatch({ type: 'REVEALED', sketches: sketchResult })
       }
     }
 
     // La IA corre aquí, ya con la foto aceptada y los rasgos. Si el backend
-    // no está, generateSketchDetail dibuja en local (sin trazos).
-    generateSketchDetail(state.photo, selectedTraitIds(state.traits), state.styleId)
-      .then((sketch) => {
-        sketchResult = sketch
+    // no está, generateStyleSketches dibuja en local (sin trazos).
+    generateStyleSketches(state.photo, selectedTraitIds(state.traits), state.styleId)
+      .then((sketches) => {
+        sketchResult = sketches
         sketchReady = true
         maybeFinish()
       })
@@ -370,7 +384,8 @@ export function usePhotobooth(webcamRef: RefObject<Webcam | null>) {
   /** Manda el boceto aprobado al backend y sigue el progreso del dibujo. */
   const startRobotJob = useCallback(async () => {
     try {
-      const job = await postJob(getLastSketchId())
+      if (!sketchId) throw new Error('el dibujo se hizo en el navegador')
+      const job = await postJob(sketchId)
       console.info(`[robot] ${job.job_id} enviado (boceto ${job.sketch_id})`)
       setRobotJob({
         jobId: job.job_id,
@@ -435,7 +450,7 @@ export function usePhotobooth(webcamRef: RefObject<Webcam | null>) {
         toast: makeToast('info', 'El robot no está conectado. Mostramos el cierre de la cabina.'),
       })
     }
-  }, [stopRobotPolling])
+  }, [sketchId, stopRobotPolling])
 
   const begin = useCallback(() => {
     stopRobotPolling()
@@ -520,6 +535,11 @@ export function usePhotobooth(webcamRef: RefObject<Webcam | null>) {
 
   return {
     ...state,
+    sketch: sketch?.image ?? null,
+    /** Trazos del boceto, para ir pintándolos mientras el robot dibuja. */
+    strokes: sketch?.strokes ?? NO_STROKES,
+    /** El retrato ya está hecho: se puede dibujar. */
+    drawn: isDrawn(state),
     inCameraFlow: CAMERA_FLOW.includes(state.status),
     idleLeftMs: waiting ? idleLeftMs : null,
     robotJob,

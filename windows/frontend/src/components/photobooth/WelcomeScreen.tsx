@@ -36,7 +36,6 @@ export function WelcomeScreen({ onBegin }: { onBegin: () => void }) {
             y: { duration: 5.2, repeat: Infinity, ease: 'easeInOut' },
           }}
         />
-        <figcaption className="booth-art-caption">MG400 · Estación 01</figcaption>
       </figure>
     </motion.section>
   )

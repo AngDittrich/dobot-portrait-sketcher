@@ -97,24 +97,6 @@ export function CameraStage({
         <ProcessingOverlay photo={photo} sketch={sketch} progress={progress} />
       )}
 
-      <AnimatePresence>
-        {status === 'confirm' && sketch && (
-          <motion.div
-            key="print"
-            className="booth-print"
-            initial={{ opacity: 0, y: 70, rotate: -9, scale: 0.9 }}
-            animate={{ opacity: 1, y: 0, rotate: -1.6, scale: 1 }}
-            exit={{ opacity: 0, y: 30, scale: 0.95 }}
-            transition={{ type: 'spring', stiffness: 190, damping: 21 }}
-          >
-            <div className="booth-print-frame">
-              <img src={sketch} alt="Tu retrato convertido en dibujo a lápiz" draggable={false} />
-              <span className="booth-print-caption">SYSCOM · Robot Dobot</span>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
       {liveVisible && !cameraError && <FramingGuide pose={pose} />}
 
       {showFrame && (

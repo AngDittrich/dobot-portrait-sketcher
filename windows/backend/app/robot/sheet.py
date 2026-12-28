@@ -22,6 +22,8 @@ PAPERS: dict[str, tuple[str, float, float]] = {
 }
 
 DEFAULT = "a5"
+# Sin medida estándar: el tamaño sale de las esquinas.
+LIBRE = "libre"
 
 MARGIN_MM = 8.0
 
@@ -36,7 +38,8 @@ PORTRAIT_ASPECT = 1.45
 
 
 def known(name: str) -> bool:
-    return str(name or "").strip().lower() in PAPERS
+    key = str(name or "").strip().lower()
+    return key in PAPERS or key == LIBRE
 
 
 def _key(name: str) -> str:
@@ -51,6 +54,8 @@ def size_mm(name: str) -> tuple[float, float]:
 
 
 def label(name: str) -> str:
+    if str(name or "").strip().lower() == LIBRE:
+        return "Libre"
     return PAPERS[_key(name)][0]
 
 
@@ -113,4 +118,15 @@ def catalog() -> list[dict]:
                 "reason": motivo,
             }
         )
+    filas.append(
+        {
+            "id": LIBRE,
+            "label": label(LIBRE),
+            **dict.fromkeys(
+                ("short_mm", "long_mm", "width_mm", "height_mm", "draw_width_mm", "draw_height_mm"), 0.0
+            ),
+            "fits": True,
+            "reason": "Cualquier medida, con los bordes derechos respecto al robot",
+        }
+    )
     return filas

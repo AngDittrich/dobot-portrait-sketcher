@@ -21,6 +21,9 @@ import { TRAIT_CATEGORIES, traitConflicts } from '../../lib/traits'
 import type { TraitGroup, TraitSelection } from '../../lib/traits'
 import { DRAWING_STYLES } from '../../lib/drawingStyles'
 import type { DrawingStyleId } from '../../lib/drawingStyles'
+import type { StyleSketches } from '../../lib/sketch'
+import { FailMark } from '../FailMark'
+import { StyleExample } from './StyleExample'
 
 const ICONS: Record<string, LucideIcon> = {
   chef: ChefHat,
@@ -39,9 +42,12 @@ const ICONS: Record<string, LucideIcon> = {
 }
 
 interface StylePickerProps {
-  photo: string
   traits: TraitSelection
   styleId: DrawingStyleId
+  /** Los retratos ya hechos, uno por estilo. `null` mientras no se piden. */
+  sketches: StyleSketches | null
+  /** El retrato ya hecho que se ve en grande. Sin él va un ejemplo. */
+  preview: string | null
   onToggle: (group: TraitGroup, id: string) => void
   onStyle: (id: DrawingStyleId) => void
 }
@@ -54,18 +60,33 @@ const TABS: { id: TabId; label: string }[] = [
 ]
 
 /**
- * La foto ya elegida, el estilo y dos grupos: una profesión y un accesorio.
+ * El estilo y dos grupos: una profesión y un accesorio. En grande va un
+ * ejemplo de lo elegido, que no gasta consulta. Con los retratos hechos se ve
+ * el propio y solo queda elegir estilo: cambiar un rasgo pediría otra consulta.
  * El estilo siempre tiene uno marcado. En los otros, un segundo toque lo quita.
  * Se elige por pestañas; cada pestaña enseña su carrusel de recuadros iguales.
  */
-export function StylePicker({ photo, traits, styleId, onToggle, onStyle }: StylePickerProps) {
-  const [tab, setTab] = useState<TabId>('estilo')
+export function StylePicker({ traits, styleId, sketches, preview, onToggle, onStyle }: StylePickerProps) {
+  const failed = sketches !== null && Object.values(sketches).some((sketch) => !sketch.ai)
+  const drawn = sketches !== null
+  const [chosenTab, setTab] = useState<TabId>('estilo')
+  const tab = drawn ? 'estilo' : chosenTab
   const [open, setOpen] = useState(true)
 
   return (
-    <div className={`booth-style${open ? '' : ' is-collapsed'}`}>
+    <div className={`booth-style${open ? '' : ' is-collapsed'}${drawn ? ' is-drawn' : ''}`}>
       <figure className="booth-style-photo-card">
-        <img src={photo} alt="Foto que se va a dibujar" className="booth-style-photo" draggable={false} />
+        {preview ? (
+          <img
+            src={preview}
+            alt="Así queda tu retrato"
+            className="booth-style-photo booth-style-photo--drawing"
+            draggable={false}
+          />
+        ) : (
+          <StyleExample styleId={styleId} traits={traits} />
+        )}
+        {failed && <FailMark className="booth-style-fail" />}
         {!open && (
           <button
             type="button"
@@ -101,7 +122,7 @@ export function StylePicker({ photo, traits, styleId, onToggle, onStyle }: Style
                     onClick={() => onStyle(style.id)}
                   >
                     <span className="booth-style-tile-art">
-                      <img src={style.sample} alt="" draggable={false} />
+                      <img src={failed ? style.sample : (sketches?.[style.id]?.image ?? style.sample)} alt="" draggable={false} />
                     </span>
                     <span className="booth-style-tile-label">{style.label}</span>
                   </button>
@@ -110,7 +131,7 @@ export function StylePicker({ photo, traits, styleId, onToggle, onStyle }: Style
             </div>
           </section>
 
-          {TRAIT_CATEGORIES.map((category) => (
+          {!drawn && TRAIT_CATEGORIES.map((category) => (
             <section
               key={category.id}
               className={`booth-style-group${tab === category.id ? ' is-active' : ''}`}
@@ -153,7 +174,7 @@ export function StylePicker({ photo, traits, styleId, onToggle, onStyle }: Style
 
         <div className="booth-style-footer">
           <div className="booth-style-tabs" role="tablist" aria-label="Qué quieres elegir">
-            {TABS.map((item) => (
+            {TABS.filter((item) => !drawn || item.id === 'estilo').map((item) => (
               <button
                 key={item.id}
                 type="button"

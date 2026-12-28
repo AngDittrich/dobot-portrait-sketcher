@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
+from app.pipeline.arcs import Piece
+
 NEIGHBORS_8 = ((-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1))
 # El 2-opt es O(n^2) por pasada; con muchos trazos se queda colgado.
 TWO_OPT_MAX_STROKES = 250
@@ -655,9 +657,20 @@ def _move_seconds(distance_mm: float, speed_mm_s: float, acc_mm_s2: float) -> fl
     if distance_mm <= 0 or speed_mm_s <= 0:
         return 0.0
     # Import perezoso: el cliente ya importa este módulo al arrancar.
-    from app.robot.client import PACE_EFFICIENCY, effective_speed_mm_s
+    from app.robot.client import (
+        GLOBAL_SPEED_PERCENT,
+        MEASURED_GLOBAL_PERCENT,
+        PACE_EFFICIENCY,
+        effective_speed_mm_s,
+    )
 
-    rate = effective_speed_mm_s(distance_mm, speed_mm_s, acc_mm_s2) * PACE_EFFICIENCY
+    # Las cifras se midieron con SpeedFactor(20) y la cabina dibuja al 100: sin
+    # esta escala se anunciaba el doble y se elegía siempre el trazo más burdo.
+    scale = GLOBAL_SPEED_PERCENT / MEASURED_GLOBAL_PERCENT
+    rate = (
+        effective_speed_mm_s(distance_mm, speed_mm_s * scale, acc_mm_s2 * scale)
+        * PACE_EFFICIENCY
+    )
     return float(distance_mm) / rate
 
 
@@ -668,19 +681,24 @@ def estimate_motion(
     speed_mm_s: float = BOOTH_DRAW_SPEED_MM_S,
     acc_mm_s2: float = BOOTH_ACC_MM_S2,
     lift_mm: float = BOOTH_LIFT_MM,
+    pieces: list[list[Piece]] | None = None,
 ) -> tuple[float, float]:
     """Segundos de tinta y segundos de pluma arriba.
 
     Cada arista tarda lo que tarda en acelerar, no 0.17 s fijos. Cada hueco
     sube la pluma `lift_mm`, viaja y vuelve a bajar: eso es el movimiento,
     no los 3 s de cuando vaciar la cola era parte de la levantada.
+
+    Con `pieces` la tinta se cuenta por orden (recta o arco) y no por punto.
     """
     if not strokes:
         return 0.0, 0.0
     mm_per_px = float(target_width_mm) / max(1, width)
     travel_speed = min(100.0, max(1.0, float(speed_mm_s) * 2.0))
     draw_s = 0.0
-    for stroke in strokes:
+    for piece in (piece for stroke in pieces or [] for piece in stroke):
+        draw_s += _move_seconds(piece.length, speed_mm_s, acc_mm_s2)
+    for stroke in strokes if pieces is None else []:
         points = np.asarray(stroke, dtype=np.float64)
         for start, end in zip(points, points[1:]):
             distance = float(np.hypot(*(end - start))) * mm_per_px
@@ -700,6 +718,7 @@ def estimate_seconds(
     speed_mm_s: float = BOOTH_DRAW_SPEED_MM_S,
     acc_mm_s2: float = BOOTH_ACC_MM_S2,
     lift_mm: float = BOOTH_LIFT_MM,
+    pieces: list[list[Piece]] | None = None,
 ) -> float:
     """Segundos que tardará el robot (sin rehacer la trayectoria completa)."""
     draw_s, air_s = estimate_motion(
@@ -709,6 +728,7 @@ def estimate_seconds(
         speed_mm_s=speed_mm_s,
         acc_mm_s2=acc_mm_s2,
         lift_mm=lift_mm,
+        pieces=pieces,
     )
     return draw_s + air_s
 
@@ -892,6 +912,7 @@ def build_trajectory(
     target_width_mm: float = 140.0,
     speed_mm_s: float = BOOTH_DRAW_SPEED_MM_S,
     rotate: bool = False,
+    pieces: list[list[Piece]] | None = None,
 ) -> VectorResult:
     """Convierte los trazos ordenados en una trayectoria en milímetros.
 
@@ -901,6 +922,9 @@ def build_trajectory(
     Con ``rotate`` el retrato se dibuja acostado: el lado largo del lienzo
     pasa a ir de frente al fondo, que es el eje donde el brazo tiene 240 mm,
     y el corto a lo ancho.
+
+    Con ``pieces`` (una lista por trazo, en milímetros y sin girar) cada tramo
+    lleva sus órdenes en ``moves``; ``points`` queda como muestra de la curva.
     """
     mm_per_px = float(target_width_mm) / max(1, width)
     result = VectorResult(width=width, height=height, mm_per_px=mm_per_px)
@@ -921,6 +945,9 @@ def build_trajectory(
     travel_length_mm = 0.0
     segments: list[dict] = []
     current: np.ndarray | None = None
+
+    def place(point: tuple[float, float]) -> list[float]:
+        return [box_x - point[1], point[0]] if rotate else [point[0], point[1]]
 
     for stroke in result.strokes:
         mm_points = to_mm(stroke.points, mm_per_px)
@@ -946,12 +973,20 @@ def build_trajectory(
                     "points": [current.tolist(), start.tolist()],
                 }
             )
-        segments.append({"type": "draw", "points": path.tolist()})
+        drawn = {"type": "draw", "points": path.tolist()}
+        if pieces is not None:
+            drawn["moves"] = [
+                {"to": place(piece.end)}
+                if piece.via is None
+                else {"to": place(piece.end), "via": place(piece.via)}
+                for piece in pieces[stroke.order]
+            ]
+        segments.append(drawn)
         if len(path):
             current = path[-1]
 
     draw_seconds, air_seconds = estimate_motion(
-        strokes, width, target_width_mm=target_width_mm, speed_mm_s=speed_mm_s
+        strokes, width, target_width_mm=target_width_mm, speed_mm_s=speed_mm_s, pieces=pieces
     )
     estimated_total_seconds = draw_seconds + air_seconds
     result.stats = {

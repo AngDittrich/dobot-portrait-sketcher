@@ -24,13 +24,15 @@ El wizard tiene un solo estado a la vez, sin scroll (`src/hooks/usePhotobooth.ts
 1. `attract` — el robot saluda (`assets/robot/dobotsayinghello.webp`) y aparece COMENZAR.
 2. `camera` → `countdown` → `capture` — visor y cuenta regresiva.
 3. `review` — se muestra la foto. TOMAR OTRA vuelve a la cámara; ME GUSTA sigue.
-4. `style` — retrato, caricatura, anime o cartoon, más profesión y accesorios.
-   Aquí, y solo aquí, se pide el boceto a la IA (`POST /api/sketch`).
+4. `style` — retrato o anime, más profesión y accesorios, con un
+   dibujo de ejemplo que cambia con lo elegido.
+   Aquí, y solo aquí, se pide el boceto a la IA (`POST /api/sketch`): una sola
+   imagen con los dos estilos.
 5. `reveal` — la foto entra en iris y se transforma en el dibujo.
-6. `confirm` — «¿Listo para ser dibujado?» con TOMAR OTRA a la izquierda y ¡SÍ! a la derecha.
+6. `style` otra vez — se ve el retrato en retrato o anime, con TOMAR OTRA y ¡SÍ!.
 7. `drawing` → `thanks` — el robot dibuja y la pantalla avisa de que el dibujo ya está.
 
-En `camera`, `review`, `style` y `confirm` corre un anillo de 3 minutos. Si la
+En `camera`, `review` y `style` corre un anillo de 3 minutos. Si la
 persona se va, todo vuelve solo a `attract`.
 
 **Regla de diseño del producto:** nada de badges genéricos («EN VIVO»), puntos de
@@ -126,6 +128,8 @@ Por defecto la API va al mismo origen. Para apuntar al PC del robot:
 | `ROBOT_X_SIGN` / `ROBOT_Y_SIGN` | `-1` si esas coordenadas bajan al avanzar por el dibujo. |
 | `ROBOT_SPEED_FACTOR` | Porcentaje de velocidad del controlador. |
 | `ROBOT_CP_DRAW` | Suavizado de esquinas. `100`; con `0` el brazo frena en cada punto. |
+| `ROBOT_ARCS` | `1` manda las curvas como `Arc` (menos órdenes); `0`, como rectas cortas. |
+| `ROBOT_FEEDBACK_POSE` | `1` sigue la punta con el puerto 30004, sin un `GetPose()` por orden; `0`, como antes. |
 | `ROBOT_ACC_MM_S2` | Aceleración. Techo del firmware: `100` (más da `-40005`). |
 | `ROBOT_STEP_MM` | Distancia para descartar puntos casi repetidos (0.3 mm); la trayectoria ya viene simplificada. |
 | `ROBOT_JOIN_MM` | El cliente no une trazos (0). Las uniones las decide el planificador, solo sobre tinta. |
@@ -166,6 +170,27 @@ Todo esto está medido contra el MG400 real, no deducido de la documentación.
 Con todo eso, el retrato completo (847 órdenes, 110 trazos) se dibujó **entero por
 primera vez** sin cortarse; el tiempo sigue por encima de los 150 s y es lo que
 se está afinando.
+
+### Abrir la cabina
+
+- `iniciar_cabina.bat`: robot simulado. Lo que se guarda ahí queda en
+  `data/robot_simulado.json` y no toca la calibración real.
+- `iniciar_robot_real.bat`: pide la IP del MG400, revisa el enlace sin mover el
+  brazo y abre la cabina. Si faltan las esquinas, abre en Calibración.
+- `iniciar_robot_y_celular.bat`: lo mismo, y además deja controlar el brazo desde
+  el navegador del celular. Enseña la dirección y un PIN nuevo cada vez.
+
+Para mover y calibrar el brazo **sin PC** está la app de `movil/`. Ver `movil/README.md`.
+La misma app como programa de Windows está en `escritorio/`.
+
+### La pila de hojas
+
+Cada retrato se lleva una hoja y el papel baja ese grueso. En **Admin →
+Calibración → Pila de hojas** se registran las hojas y el alto de la pila medido
+con vernier; de ahí sale el grueso y cada dibujo baja solo. Las esquinas se
+enseñan sobre la hoja de arriba. Al rellenar con el mismo papel basta escribir
+el total de hojas. La cuenta vive en `data/pila.json`, y con cero hojas la
+cabina no dibuja.
 
 ### El área de trabajo, medida
 

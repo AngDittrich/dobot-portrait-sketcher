@@ -11,10 +11,13 @@ que se dibuja.
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import cv2
 import numpy as np
+
+logger = logging.getLogger("robot")
 
 # Landmarks de referencia.
 CHIN = 152
@@ -131,6 +134,7 @@ class FaceLandmarks:
     def __init__(self, model_path: Path) -> None:
         self.model_path = Path(model_path)
         self._landmarker = None
+        self._broken = False
         self._connections: dict[str, list] = {}
 
     @property
@@ -167,11 +171,18 @@ class FaceLandmarks:
 
     def detect(self, image: np.ndarray) -> np.ndarray | None:
         """Devuelve (478, 2) normalizado (0..1) o None si no hay cara."""
-        if not self.available:
+        if not self.available or self._broken:
             return None
-        import mediapipe as mp
+        try:
+            import mediapipe as mp
 
-        landmarker = self._ensure()
+            landmarker = self._ensure()
+        except (ImportError, OSError, RuntimeError, AttributeError):
+            # MediaPipe no cargó en esta PC (una DLL, la versión de Python). El
+            # boceto sale sin rasgos marcados, que es mejor que no salir.
+            logger.exception("MediaPipe no cargó; el boceto sigue sin landmarks")
+            self._broken = True
+            return None
         rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
         result = landmarker.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb))
         if not result.face_landmarks:

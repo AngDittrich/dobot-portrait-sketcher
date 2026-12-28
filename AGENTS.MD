@@ -34,6 +34,8 @@ No se sigue afinando la ruta por umbrales ni por matemática. Ya se intentó dur
 - `windows/` — el producto de la cabina. `windows/frontend/` (React 19 + Vite + TS) y `windows/backend/` (FastAPI + OpenCV/ONNX + robot).
 - `lab/` — ya **no** es parte del producto: se borró la app del laboratorio al decidir el boceto por IA. Solo quedan ahí unos archivos sin commitear de otro desarrollador (`pipeline/draw.py`, `features.py`, `hatch.py`, `plot.py`, `preview.py`, `silhouette.py`, `tools/`): no son del producto, no se tocan y no están versionados. Los modelos ONNX que usaba se movieron a `windows/backend/models/`.
 - `android/` — vacío en esta rama (solo `.gitkeep`); el APK no está aquí.
+- `movil/` — app para controlar el MG400 desde el celular, sin PC (Capacitor). La pantalla y las órdenes están en `windows/frontend/src/movil/` y reutilizan Calibración; al cambiarla hay que recompilar el APK. `hoja.ts` y `robot.ts` repiten límites de `frame.py`, `sheet.py` y `client.py`: se cambian juntos. No es la app de visitantes de `android/`.
+- `escritorio/` — la misma app como programa de Windows (Electron). Comparte pantalla y órdenes con `movil/`; solo cambia la conexión: `enlace.cjs` y `RobotLink.java` hacen lo mismo y se cambian juntos.
 - `docs/design-standards.md` — describe el portal SYSCOM, **no** esta cabina (sus rutas `frontend/src/...` no existen aquí). Para la cabina manda la sección de diseño de este archivo.
 
 ## Comandos
@@ -82,7 +84,7 @@ Medido paseando el brazo hasta que un tope lo detuvo (z = -95, R = 90):
 - La hoja va **horizontal**: el lado largo de izquierda a derecha. A5 queda 210 × 148 y A4 entra (297 × 210), porque el lado corto (210) cabe en los 240 mm de fondo. Con el lado largo de frente al fondo A4 no entra.
 - El retrato se queda **de pie** respecto a las esquinas enseñadas. No se gira 90°: arriba es la esquina superior que se enseñó. `build_trajectory(rotate=True)` existe, pero `SketchParams.rotate` viene apagado.
 - El tamaño lo marcan las esquinas. El selector de hoja (A6, A5, media carta, A4, carta) dice si ese tamaño cabe en la caja de arriba y cuánto ocupa el retrato.
-- **Recorrer el perímetro** va primero al centro de la hoja enseñada (las cuatro esquinas, aunque todavía no se hayan guardado) y después camina el rectángulo completo, con el lápiz arriba.
+- **Recorrer el borde** va primero al centro de la hoja enseñada (las cuatro esquinas, aunque todavía no se hayan guardado) y después camina el rectángulo completo, con el lápiz arriba.
 - El dashboard atiende una orden a la vez (`MG400Client._wire`). El sondeo del panel no dispara otra consulta hasta que la anterior contestó, y no reconfigura el robot al reconectar.
 
 ## Wizard de la cabina (`windows/`)
@@ -92,9 +94,9 @@ Wizard de una sola pantalla, sin scroll. Estados en `src/hooks/usePhotobooth.ts`
 1. `attract` — el robot saluda (`assets/robot/dobotsayinghello.webp`) y el botón COMENZAR.
 2. `camera` → `countdown` → `capture` — visor y cuenta regresiva.
 3. `review` — se muestra la foto. TOMAR OTRA vuelve a `camera`. ME GUSTA sigue. Todavía no se llama a la IA.
-4. `style` — estilo de dibujo (retrato, caricatura, anime o cartoon; caricatura viene marcado), más Profesión y Accesorios, un id por grupo. CONTINUAR es el único momento de `POST /api/sketch`.
+4. `style` — estilo de dibujo (retrato o anime; retrato viene marcado), más Profesión y Accesorios, un id por grupo. En grande va un ejemplo (`StyleExample.tsx`: dibujos que ya hizo la IA, en `public/ejemplos`; se piden con `generar_ejemplos.bat`; las parejas profesión-accesorio son montajes de esos mismos dibujos, una por archivo), que no gasta consulta. VER MI DIBUJO es el único momento de `POST /api/sketch`. La IA entrega los dos estilos en una sola imagen, que se corta en dos (`split_pair`).
 5. `reveal` — la foto entra en iris y se transforma a sketch.
-6. `confirm` — "¿Listo para ser dibujado?" con TOMAR OTRA (vuelve a `camera`) a la izquierda y ¡SÍ! a la derecha.
+6. `style` otra vez — en lugar del ejemplo se ve el retrato ya hecho. Solo se cambia entre retrato y anime, sin otra consulta; los rasgos ya no se tocan. TOMAR OTRA (vuelve a `camera`) y ¡SÍ!.
 7. `drawing` (3 s, `assets/robot/dobotidlemarker.webp`) → `thanks` (`assets/robot/dobot-giving-drawing-2-person.webp`): "LISTO. TOMA TU DIBUJO." y "SYSCOM agradece tu visita." Vuelve solo a `attract`.
    - Con trabajo del robot, `drawing` espera a que termine. Si termina en error va a `robotError` (`assets/robot/dobot-robot-error.webp`, "EL ROBOT SE DETUVO", botones INICIO y REINTENTAR), que no vuelve solo a `attract`. El detalle sale en la consola del navegador y en la de uvicorn (logger `robot`).
    - El botón Admin de la barra abre un PIN de 4 dígitos (por defecto 2026) y el panel de depuración del MG400. No mueve el brazo mientras hay un dibujo.
@@ -108,15 +110,25 @@ Wizard de una sola pantalla, sin scroll. Estados en `src/hooks/usePhotobooth.ts`
 - El logo de SYSCOM, arriba a la izquierda del encabezado del panel, abre el demo (`/`) y deja el token: el botón Admin de la cabina vuelve al panel sin pedir el PIN. **Salir** sigue borrando el token.
 - Con un dibujo en curso hay **Cancelar** en Actividad y en la pantalla de la cabina. `POST /api/jobs/cancel` pausa el brazo por el dashboard; el lazo sale sin contarlo como error y luego manda `Stop()`, `Continue()` y sube el lápiz. **Logs** y **Borrar**, junto al paro, abren la bitácora y borran los trabajos ya cerrados (`DELETE /api/admin/jobs`). El que sigue dibujando no se borra.
 
+## Control desde el celular (`windows/backend/app/remote.py`)
+
+- Solo existe con `iniciar_robot_y_celular.bat` (`--red`). Los otros `.bat` siguen atendiendo únicamente a la PC.
+- Desde otro equipo todo pide el PIN que sale en la consola, nuevo en cada arranque. El del panel no sirve ahí. Cinco fallos cierran la entrada un minuto.
+- Desde el celular no se aceptan `jog` ni `pad`: siguen hasta recibir un alto y el Wi-Fi puede cortarse. Se mueve con Continuo o por pasos (`useTipMove.ts`). No agregar ahí un movimiento que dependa de un mensaje de alto.
+- Quien mueve conserva el mando 15 s (`claim`); a los demás se les contesta 409. El paro nunca espera turno.
+- `REMOTE` (`src/lib/remote.ts`) es verdadero si la página no se abrió en `localhost`.
+
 ## Calibración de la hoja (`windows/backend/app/robot/frame.py`)
 
-- La hoja se enseña en el panel admin (Configuración) con **tres esquinas**: superior izquierda, superior derecha e inferior izquierda, mirando la hoja como se va a ver el dibujo y con la punta tocando el papel. Se guardan en `data/robot.json` (raíz del repo, fuera de lo que recarga uvicorn).
-- De las tres esquinas salen ancho, alto, orientación y sentido de los ejes (no hay signos que adivinar), la Z de dibujo como plano (la mesa no siempre está pareja) y la R interpolada. Lápiz arriba = plano + `lift_mm` (8 por defecto).
+- La hoja se enseña en el panel admin (Calibración: tres esquinas, altura, comprobar y pila de hojas; `CalibrationSection.tsx`, `HeightStep.tsx` y `calibration.css`) con **tres esquinas**: superior izquierda, superior derecha e inferior izquierda (`Frame.from_corners`), mirando la hoja como se va a ver el dibujo y con la punta tocando el papel. Se guardan en `data/robot.json` (raíz del repo, fuera de lo que recarga uvicorn).
+- Las tres dan medida, giro e inclinación; se ajusta el rectángulo más cercano y la cuarta se calcula. Con más de 5° de error en el ángulo no se acepta, y en espejo no se guarda. El tamaño elegido solo revisa la medida. El paso Altura puede medir la cuarta (`br_z`). No volver a dos esquinas: en Libre suponían la hoja derecha y girada 10° fallaba 4 cm. Un `robot.json` de dos o cuatro esquinas se sigue leyendo. La app repite las cuentas en `src/movil/hoja.ts`. Lápiz arriba = plano + `lift_mm` (8 por defecto).
 - El retrato se genera al ancho que llena la hoja (`portrait_width_mm`, con alto ≈ 1.45 × ancho por el 3:4 y el rótulo) y el cliente lo ajusta y centra con `margin_mm` sin estirarlo. En hoja horizontal manda el alto.
 - `reach_report` impide guardar esquinas a más de 440 mm del eje o detrás de J1 ±160°, y avisa si un borde pasa a menos de 170 mm de la columna.
-- "Ir aquí" (`POST /api/admin/goto`) sube el lápiz para el viaje y **baja al plano de la esquina** al llegar, incluida la inferior derecha calculada. Funciona con una esquina suelta antes de tener las tres.- **J4 (la muñeca del tool) se queda siempre en −50** (`J4_FIXED` en `app/robot/client.py`). El lápiz va fuera del eje, así que girar J4 corre la punta y el trazo sale mal. En el MG400, R = J1 + J4, así que una R constante tampoco sirve: al girar la base para llegar a otro punto, el controlador gira J4 para compensar. Cada MovL manda `R = atan2(y, x) + J4_FIXED` (`r_for`, aplicado dentro de `_movl`): dibujo, viajes, Ir aquí, perímetro, marco de hoja, SYSCOM y cancelar. La R enseñada en las esquinas se guarda pero no se usa. Al conectar se comparan `GetPose()` y `GetAngle()` para confirmar el modelo (`R = J1 + J4` o `R = J4`) y queda en el log.
+- **Continuo** (junto a 0.1, 1, 5 y 10 en Calibración) mueve la punta solo mientras se mantiene apretado el botón (`useHoldMove.ts` → acciones `hold` y `holdstop` → `hold_step` y `hold_stop` en `client.py`). No usa `MoveJog`, que sigue si se corta la red y gira J4, ni `Stop()`, que el MG400 contesta con -10000: manda tramos cortos y espera a que la punta casi llegue antes de mandar otro. Al soltar solo queda lo ya pedido, 0.3 s de recorrido como mucho. Bajar tiene tope de 5 mm/s. **Subir pluma**, **Margen**, **Velocidad** y **Suavizado** son los mismos de Configuración; la prueba los usa sin guardarlos.
+- "Ir a esta esquina" (`POST /api/admin/goto`) sube el lápiz para el viaje y **baja al plano de la esquina** al llegar, y también va al centro. Funciona con una esquina suelta antes de tener las tres.
+- **J4 (la muñeca del tool) se queda siempre en −50** (`J4_FIXED` en `app/robot/client.py`). El lápiz va fuera del eje, así que girar J4 corre la punta y el trazo sale mal. En el MG400, R = J1 + J4, así que una R constante tampoco sirve: al girar la base para llegar a otro punto, el controlador gira J4 para compensar. Cada MovL manda `R = atan2(y, x) + J4_FIXED` (`r_for`, aplicado dentro de `_movl`): dibujo, viajes, Ir aquí, perímetro, marco de hoja, SYSCOM y cancelar. La R enseñada en las esquinas se guarda pero no se usa. Al conectar se comparan `GetPose()` y `GetAngle()` para confirmar el modelo (`R = J1 + J4` o `R = J4`) y queda en el log.
 - Si algo gira J4 (un empujón, el arrastre a mano, un jog en X/Y), `ensure_j4` la devuelve: al empezar un dibujo, en cada viaje con lápiz arriba, en Ir aquí y al marcar el área, con el lápiz arriba. Al soltar el jog o el arrastre la corrige en el sitio, para que la pose que se guarda como esquina ya tenga J4 en −50. Si el MovL no basta, manda `JointMovJ(J1, J2, J3, -50)`. Los pasos de X/Y del panel son MovL absolutos con esa R, no `RelMovL`. No hay jog ni paso de R/J4; el botón **J4 a −50** (Configuración y Control) la coloca en el sitio.
 - **Dibujar prueba** (`POST /api/admin/test-draw`) escribe SYSCOM en el centro de la hoja enseñada (las esquinas del formulario, o las guardadas) para comprobar la calibración sin un retrato.
 - Sin esquinas guardadas se usa el modo viejo del `.env` (centro + signos). Un `robot.json` viejo (con `origin_x`) se ignora en la hoja y avisa en la consola.
 
-En `camera`, `review`, `style` y `confirm` se ve un anillo de 3 minutos. Pulsarlo vuelve a llenar el tiempo. Al llegar a cero, todo se reinicia a `attract`.
+En `camera`, `review` y `style` se ve un anillo de 3 minutos. Pulsarlo vuelve a llenar el tiempo. Al llegar a cero, todo se reinicia a `attract`.

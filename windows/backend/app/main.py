@@ -15,16 +15,18 @@ import base64
 import logging
 import os
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
 
 import cv2
+import numpy as np
 
 if str(Path(__file__).resolve().parent.parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from fastapi import Body, FastAPI, Header, HTTPException, Query, Response  # noqa: E402
+from fastapi import Body, FastAPI, Header, HTTPException, Query, Request, Response  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from pydantic import BaseModel, Field  # noqa: E402
 from starlette.concurrency import run_in_threadpool  # noqa: E402
@@ -32,11 +34,11 @@ from starlette.concurrency import run_in_threadpool  # noqa: E402
 from app.imaging import decode_data_url, encode_data_url, fit_max_side  # noqa: E402
 from app import archive as archive_ops  # noqa: E402
 from app import photoboot  # noqa: E402
-from app.pipeline import providers  # noqa: E402
+from app.pipeline import framing, providers  # noqa: E402
 from app.pipeline import vectorize as vectorize_ops  # noqa: E402
 from app.pipeline.caption import append_caption  # noqa: E402
 from app.pipeline.robot_path import plan_robot_path  # noqa: E402
-from app.pipeline.providers import DEFAULT_STYLE  # noqa: E402
+from app.pipeline.providers import DEFAULT_STYLE, resolve_style  # noqa: E402
 from app.pipeline.portrait import PortraitRenderer  # noqa: E402
 from app.admin_ops import (  # noqa: E402
     AdminOpError,
@@ -48,6 +50,7 @@ from app.admin_ops import (  # noqa: E402
     rate_for,
     token_ok,
 )
+from app import remote  # noqa: E402
 from app.robot import busy  # noqa: E402
 from app.robot.booth import (  # noqa: E402
     BoothError,
@@ -56,20 +59,26 @@ from app.robot.booth import (  # noqa: E402
     client_from_booth,
     load_booth,
     parse_booth,
+    simulated_only,
     write_booth,
 )
 from app.robot.client import (  # noqa: E402
+    HOLD_AXES,
     DrawCancelled,
     MockRobotClient,
     Segment,
     Trajectory,
+    arcs_enabled,
     configure_logging,
     robot_from_env,
 )
+from app.web import serve_frontend  # noqa: E402
 from app.store import Job, JobStore, Sketch, SketchStore  # noqa: E402
 from app.robot import frame as frame_ops  # noqa: E402
 from app.robot import sheet as sheet_ops  # noqa: E402
+from app.robot import stack as stack_ops  # noqa: E402
 from app.robot.frame import Frame, FrameError  # noqa: E402
+from app.robot.stack import StackError  # noqa: E402
 from app.robot.text import syscom_trajectory  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -107,7 +116,13 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+remote.install(app)
+
+FACE_MODEL = MODELS_DIR / "face_detection_yunet_2023mar.onnx"
 renderer = PortraitRenderer(MODELS_DIR)
+# Los modelos de OpenCV no aguantan dos fotos a la vez: la comparación del panel
+# pide dos bocetos juntos y uno fallaba con error 500.
+_renderer_lock = threading.Lock()
 configure_logging()
 robot = robot_from_env()
 try:
@@ -115,7 +130,11 @@ try:
 except BoothError:
     logging.getLogger("robot").exception("robot.json ignorado; sigo con .env")
     _saved_booth = None
-if _saved_booth:
+# ROBOT_SIMULADO=1 gana a la calibración guardada: con él nunca se abre un
+# socket al brazo, aunque robot.json apunte al real.
+if simulated_only():
+    robot = MockRobotClient()
+elif _saved_booth:
     try:
         robot = client_from_booth(_saved_booth)
     except Exception:  # noqa: BLE001 - una calibración rota no tumba la cabina
@@ -125,12 +144,58 @@ sketches = SketchStore()
 jobs = JobStore()
 # Contadores desde el arranque (el JobStore es LRU y olvida; esto no).
 activity_totals = {"done": 0, "error": 0}
+# Por qué el último retrato salió sin IA. Vacío si entró: el panel avisa con esto.
+ai_health = {"problem": ""}
 
 
 def remaining_eta_seconds(estimated_seconds: float, started_at: float, now: float | None = None) -> float:
     """ETA basada en el reloj real, incluidos los costes no geométricos."""
     elapsed = time.monotonic() if now is None else float(now)
     return max(0.0, float(estimated_seconds) - (elapsed - float(started_at)))
+
+
+def _simulated() -> bool:
+    return robot.name != "mg400" or bool(getattr(robot, "dry_run", False))
+
+
+def _paper_stack() -> stack_ops.Stack | None:
+    try:
+        return stack_ops.load(_simulated())
+    except StackError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+def _follow_stack(frame: Frame | None = None, *, drawing: bool = False) -> float:
+    """Pone el plano del robot a la altura de la pila y devuelve cuánto bajó.
+
+    `frame` son esquinas que llegan del panel: si todavía no se guardan, se
+    acaban de tomar y ya están a la altura de hoy.
+    """
+    stack = _paper_stack()
+    if drawing and stack is not None and stack.left < 1:
+        raise HTTPException(status_code=409, detail="no quedan hojas: pon papel y regístralo en el panel")
+    drop = 0.0 if stack is None else stack.drop_mm
+    if frame is not None and not stack_ops.same_corners(frame, getattr(robot, "frame", None)):
+        drop = 0.0
+    setter = getattr(robot, "set_paper_drop", None)
+    if callable(setter):
+        setter(drop)
+    return drop
+
+
+def _count_sheet(job: Job) -> None:
+    """Descuenta la hoja en cuanto tuvo tinta, aunque el dibujo se haya cortado."""
+    if job.progress <= 0:
+        return
+    try:
+        stack = stack_ops.load(_simulated())
+        if stack is None:
+            return
+        stack = stack_ops.use_sheet(stack)
+        stack_ops.save(stack, _simulated())
+        robot_log.info("%s: quedan %d hojas, el papel bajó %.2f mm", job.id, stack.left, stack.drop_mm)
+    except (StackError, OSError):
+        robot_log.exception("%s: no se pudo descontar la hoja", job.id)
 
 
 async def _mark_cancelled(job: Job) -> None:
@@ -189,11 +254,17 @@ class SketchRequest(BaseModel):
     params: SketchParams = Field(default_factory=SketchParams)
     # Ids de rasgo (chef, sombrero…). El texto libre no se reenvía al modelo.
     traits: list[str] = Field(default_factory=list)
-    # retrato, caricatura, anime o cartoon. Otro valor cae en caricatura.
+    # Cuál de los dos va primero: retrato o anime. Otro valor cae en retrato.
     style: str = DEFAULT_STYLE
     # photo: la misma ruta que un visitante. ink: calca lo oscuro, sin modelo
-    # y sin el rótulo SYSCOM ROBOTICS.
+    # y, salvo que se pida con `caption`, sin el rótulo SYSCOM ROBOTICS.
     source: str = Field("photo", pattern="^(photo|ink)$")
+    caption: bool = False
+    # Si esa misma foto ya tiene dibujo de la IA en el archivo, se usa ese.
+    reuse: bool = False
+    # Solo con ink: ancho entre alto de la foto de origen. Acerca el dibujo a
+    # cabeza y hombros y lo deja en ese mismo marco.
+    frame_ratio: float | None = Field(None, ge=0.3, le=3.0)
 
 
 class JobRequest(BaseModel):
@@ -204,19 +275,19 @@ class JobRequest(BaseModel):
 def build_sketch(
     image,
     params: SketchParams,
-    traits: list[str] | None = None,
-    style: str | None = None,
+    drawing: providers.Drawing | None = None,
     source: str = "photo",
+    caption: bool = False,
+    frame_ratio: float | None = None,
+    fallback_reason: str | None = None,
 ) -> dict:
     """Foto -> líneas -> trazos -> SVG + trayectoria en mm.
 
-    Las líneas las pone el proveedor de IA (`providers.py`). Si no hay red, no
-    hay key o el modelo falla, se cae al XDoG congelado y la cabina sigue
-    funcionando: un boceto peor es mejor que una pantalla de error delante del
-    visitante.
+    `drawing` son las líneas que puso el proveedor de IA (`providers.py`). Sin
+    él, una foto va al XDoG congelado.
 
     `source="ink"` no llama al modelo: lo oscuro de la imagen ya es la tinta,
-    y no se le agrega el rótulo.
+    y solo lleva el rótulo si se pide con `caption`. Una foto lo lleva siempre.
     """
     if source not in {"photo", "ink"}:
         raise ValueError("source tiene que ser photo o ink")
@@ -224,24 +295,28 @@ def build_sketch(
     mask = None
     stages: dict = {}
     with_caption = True
+    framed = False
     if source == "ink":
-        mask = vectorize_ops.mask_from_dark(image)
+        lines = image
+        if frame_ratio:
+            zoomed = framing.zoom_portrait(image, FACE_MODEL, frame_ratio)
+            if zoomed is not None:
+                lines, framed = zoomed, True
+        mask = vectorize_ops.mask_from_dark(lines)
         if int(mask.max()) == 0:
             raise ValueError("la imagen no tiene líneas oscuras")
         ai_meta = {"provider": "tinta", "model": "calco", "seconds": 0}
-        with_caption = False
-    elif params.use_ai:
-        try:
-            mask, ai_meta, stages = providers.generate_mask(
-                image, models_dir=MODELS_DIR, traits=traits, style=style
-            )
-        except providers.SketchProviderError as exc:
-            ai_meta = {"provider": "xdog", "fallback_reason": str(exc)}
+        with_caption = caption
+    elif drawing is not None:
+        mask, ai_meta, stages = drawing.mask, drawing.meta, drawing.stages
+    elif fallback_reason is not None:
+        ai_meta = {"provider": "xdog", "fallback_reason": fallback_reason}
 
     portrait: dict = {}
     face_box = None
     if mask is not None:
-        mask, origin = vectorize_ops.trim_to_ink(mask)
+        # Con el encuadre ya hecho, recortar el papel cambiaría el marco.
+        mask, origin = (mask, (0, 0)) if framed else vectorize_ops.trim_to_ink(mask)
         raw_box = (ai_meta or {}).get("face_box")
         if raw_box:
             face_box = (
@@ -265,20 +340,21 @@ def build_sketch(
         portrait_ms = int(float((ai_meta or {}).get("seconds") or 0) * 1000)
         face_detected = source != "ink"
     else:
-        portrait = renderer.render(
-            image,
-            sigma=params.sigma,
-            phi=params.phi,
-            epsilon=params.epsilon,
-            contrast=params.contrast,
-            threshold=params.threshold,
-            bg_threshold=params.bg_threshold,
-            beard_thresh=params.beard_thresh,
-            use_landmarks=params.use_landmarks,
-            use_lineart=params.use_lineart,
-            lineart_strong=params.lineart_strong,
-            lineart_weak=params.lineart_weak,
-        )
+        with _renderer_lock:
+            portrait = renderer.render(
+                image,
+                sigma=params.sigma,
+                phi=params.phi,
+                epsilon=params.epsilon,
+                contrast=params.contrast,
+                threshold=params.threshold,
+                bg_threshold=params.bg_threshold,
+                beard_thresh=params.beard_thresh,
+                use_landmarks=params.use_landmarks,
+                use_lineart=params.use_lineart,
+                lineart_strong=params.lineart_strong,
+                lineart_weak=params.lineart_weak,
+            )
         mask = portrait["mask"]
         crop = portrait["crop"]
         crop_height, crop_width = crop.shape[:2]
@@ -288,8 +364,14 @@ def build_sketch(
 
     ordered = [stroke for stroke, _ in vectorize_ops.order_strokes(strokes_px)]
     caption_from = len(ordered)
+    # Altura donde acaba el retrato y empieza el rótulo.
+    caption_top = float(crop_height)
     if with_caption:
         ordered, crop_height = append_caption(ordered, crop_width, crop_height)
+        ends = [float(stroke[:, 1].max()) for stroke in ordered[:caption_from]]
+        starts = [float(stroke[:, 1].min()) for stroke in ordered[caption_from:]]
+        if ends and starts:
+            caption_top = (max(ends) + min(starts)) / 2.0
     strokes_before = len(ordered)
     before = vectorize_ops.render_black_strokes(ordered, crop_width, crop_height, thickness=2)
     planned = plan_robot_path(
@@ -302,6 +384,7 @@ def build_sketch(
         max_seconds=params.max_draw_seconds,
         face_box=face_box,
         rotate=params.rotate,
+        use_arcs=arcs_enabled(),
     )
     ordered = planned["strokes"]
     trajectory_stats = planned["stats"]
@@ -339,6 +422,9 @@ def build_sketch(
         ],
         "segments": trajectory_segments,
         "stats": stats,
+        # Para encimar en pantalla dos versiones del mismo retrato.
+        "anchor": framing.face_anchor(preview, FACE_MODEL),
+        "caption_top": caption_top,
         "archive": {
             "images": {
                 "01-original.jpg": image,
@@ -357,6 +443,48 @@ def build_sketch(
             },
         },
     }
+
+
+def build_photo_sketches(
+    image,
+    params: SketchParams,
+    traits: list[str] | None = None,
+) -> dict[str, dict]:
+    """Foto -> un boceto por estilo, con una sola consulta a la IA.
+
+    Si no hay red, no hay key o el modelo falla, queda solo el del XDoG y la
+    cabina sigue funcionando: un boceto peor es mejor que una pantalla de error
+    delante del visitante.
+    """
+    if not params.use_ai:
+        return {DEFAULT_STYLE: build_sketch(image, params)}
+    try:
+        drawings = providers.generate_drawings(image, models_dir=MODELS_DIR, traits=traits)
+    except providers.SketchProviderError as exc:
+        ai_health["problem"] = str(exc)
+        robot_log.warning("el retrato salió sin IA: %s", exc)
+        return {DEFAULT_STYLE: build_sketch(image, params, fallback_reason=str(exc))}
+    ai_health["problem"] = ""
+    return {style: build_sketch(image, params, drawing) for style, drawing in drawings.items()}
+
+
+def build_saved_sketches(folder: str, params: SketchParams) -> dict[str, dict]:
+    """Rehace los bocetos de una visita con el dibujo guardado, sin consultar a la IA."""
+    saved = archive_ops.saved_drawing(folder)
+    if saved is None:
+        raise ValueError("esa visita no tiene un dibujo de la IA guardado")
+    png, model = saved
+    meta = {"provider": "archivo", "model": model, "seconds": 0, "reused": folder}
+    try:
+        drawings = providers.drawings_from_png(png, meta, {}, MODELS_DIR)
+    except providers.SketchProviderError as exc:
+        raise ValueError(f"ese dibujo guardado no se puede repetir: {exc}") from exc
+    blank = np.full((8, 8, 3), 255, np.uint8)
+    results = {style: build_sketch(blank, params, drawing) for style, drawing in drawings.items()}
+    for result in results.values():
+        # Ya está en el archivo: no se guarda otra copia.
+        result.pop("archive", None)
+    return results
 
 
 @app.get("/api/health")
@@ -388,6 +516,22 @@ def _store_archive(sketch_id: str, result: dict) -> None:
         robot_log.exception("no se pudo guardar el archivo de %s", sketch_id)
 
 
+def _keep_sketch(result: dict) -> Sketch:
+    """Guarda el boceto para poder mandarlo al robot, y sus imágenes en el archivo."""
+    sketch_id = f"sk_{uuid.uuid4().hex[:10]}"
+    _store_archive(sketch_id, result)
+    sketch = Sketch(
+        id=sketch_id,
+        preview=result["preview"],
+        svg=result["svg"],
+        strokes=result["strokes"],
+        segments=result["segments"],
+        stats=result["stats"],
+    )
+    sketches.put(sketch_id, sketch)
+    return sketch
+
+
 @app.post("/api/sketch")
 async def create_sketch(payload: SketchRequest) -> dict:
     try:
@@ -401,33 +545,42 @@ async def create_sketch(payload: SketchRequest) -> dict:
     # luego ocupa en el papel y el robot casi no tiene que escalarlo.
     payload.params.target_width_mm = _portrait_width_mm()
     try:
-        result = await run_in_threadpool(
-            build_sketch,
-            image,
-            payload.params,
-            payload.traits,
-            payload.style,
-            payload.source,
-        )
+        if payload.source == "ink":
+            result = await run_in_threadpool(
+                build_sketch,
+                image,
+                payload.params,
+                source=payload.source,
+                caption=payload.caption,
+                frame_ratio=payload.frame_ratio,
+            )
+            results = {DEFAULT_STYLE: result}
+        else:
+            folder = None
+            if payload.reuse and payload.params.use_ai and not payload.traits:
+                folder = await run_in_threadpool(archive_ops.find_photo, image)
+            if folder is not None:
+                results = await run_in_threadpool(build_saved_sketches, folder, payload.params)
+            else:
+                results = await run_in_threadpool(
+                    build_photo_sketches, image, payload.params, payload.traits
+                )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=500, detail=f"Error generando el boceto: {exc}") from exc
 
-    sketch_id = f"sk_{uuid.uuid4().hex[:10]}"
-    _store_archive(sketch_id, result)
-    sketches.put(
-        sketch_id,
-        Sketch(
-            id=sketch_id,
-            preview=result["preview"],
-            svg=result["svg"],
-            strokes=result["strokes"],
-            segments=result["segments"],
-            stats=result["stats"],
-        ),
-    )
-    return {"id": sketch_id, "image": result["preview"], **result}
+    return _sketch_reply(results, payload.style)
+
+
+def _sketch_reply(results: dict[str, dict], style: str) -> dict:
+    ready = {}
+    for name, result in results.items():
+        sketch = _keep_sketch(result)
+        ready[name] = {"id": sketch.id, "image": sketch.preview, **result}
+    first = ready.pop(resolve_style(style), None) or ready.pop(DEFAULT_STYLE)
+    # El otro estilo salió de la misma consulta: la pantalla lo enseña sin pedir nada.
+    return {**first, "others": ready}
 
 
 @app.post("/api/jobs")
@@ -439,6 +592,8 @@ async def create_job(payload: JobRequest) -> dict:
             status_code=409,
             detail="falta calibrar la hoja: enseña las tres esquinas en el panel admin",
         )
+    if not busy.active():
+        _follow_stack(drawing=True)
     sketch = sketches.get(payload.sketch_id) if payload.sketch_id else None
 
     if sketch is None:
@@ -451,23 +606,16 @@ async def create_job(payload: JobRequest) -> dict:
         try:
             params = SketchParams()
             params.target_width_mm = _portrait_width_mm()
-            result = await run_in_threadpool(build_sketch, image, params)
+            results = await run_in_threadpool(build_photo_sketches, image, params)
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(status_code=500, detail=f"Error generando el boceto: {exc}") from exc
-        sketch_id = f"sk_{uuid.uuid4().hex[:10]}"
-        _store_archive(sketch_id, result)
-        sketch = Sketch(
-            id=sketch_id,
-            preview=result["preview"],
-            svg=result["svg"],
-            strokes=result["strokes"],
-            segments=result["segments"],
-            stats=result["stats"],
-        )
-        sketches.put(sketch_id, sketch)
+        sketch = _keep_sketch(results[DEFAULT_STYLE])
 
     trajectory = Trajectory(
-        segments=[Segment(type=item["type"], points=item["points"]) for item in sketch.segments],
+        segments=[
+            Segment(type=item["type"], points=item["points"], moves=item.get("moves", []))
+            for item in sketch.segments
+        ],
         width_mm=float(sketch.stats.get("target_width_mm", 140.0)),
         height_mm=float(sketch.stats.get("height_mm", 0.0)),
     )
@@ -561,6 +709,7 @@ async def create_job(payload: JobRequest) -> dict:
                 )
         finally:
             job.finished_at = time.time()
+            _count_sheet(job)
             busy.leave()
 
     asyncio.create_task(run())
@@ -616,6 +765,8 @@ class AdminCommand(BaseModel):
     r: float | None = None
     speed: int | None = None
     j4: float | None = None
+    # Una vez que se aprieta un botón en modo Continuo.
+    gesture: int | None = None
 
 
 def _admin_pin() -> str:
@@ -643,7 +794,9 @@ def _first_number(value: str) -> float | None:
 
 
 @app.post("/api/admin/unlock")
-def admin_unlock(body: PinRequest) -> dict:
+def admin_unlock(body: PinRequest, request: Request) -> dict:
+    if remote.is_remote(request):
+        return {"token": remote.unlock(body.pin.strip())}
     if not pin_ok(body.pin.strip(), _admin_pin()):
         raise HTTPException(status_code=401, detail="pin incorrecto")
     return {"token": issue_token()}
@@ -673,6 +826,59 @@ def _remember_live(snapshot: dict) -> None:
     _last_live.update({key: snapshot[key] for key in kept if key in snapshot})
 
 
+def _stack_status() -> dict:
+    try:
+        stack = stack_ops.load(_simulated())
+    except StackError as exc:
+        return {"stack": None, "stack_error": str(exc)}
+    return {"stack": None if stack is None else stack.summary()}
+
+
+@app.post("/api/admin/stack")
+async def admin_stack(
+    body: dict = Body(...),
+    x_admin_token: str | None = Header(default=None),
+) -> dict:
+    """Registra la pila de hojas, la recarga, corrige la cuenta o mide el grueso."""
+    _require_admin(x_admin_token)
+    remote.claim(x_admin_token)
+    if busy.active():
+        raise HTTPException(status_code=409, detail="el robot está dibujando")
+    action = str(body.get("action") or "")
+    try:
+        if action == "off":
+            stack = None
+        elif action == "start":
+            stack = stack_ops.start(body.get("sheets"), body.get("height_mm"))
+        else:
+            stack = _paper_stack()
+            if stack is None:
+                raise StackError("primero registra la pila")
+            if action == "refill":
+                stack = stack_ops.refill(stack, body.get("sheets"))
+            elif action == "adjust":
+                stack = stack_ops.adjust(stack, body.get("delta"))
+            elif action == "measure":
+                frame = getattr(robot, "frame", None)
+                if frame is None:
+                    raise StackError("primero enseña y guarda las tres esquinas")
+                try:
+                    pose = await robot.aligned_pose()  # type: ignore[attr-defined]
+                except Exception as exc:  # noqa: BLE001
+                    raise HTTPException(status_code=502, detail=str(exc)) from exc
+                stack = stack_ops.measure(stack, frame, pose["x"], pose["y"], pose["z"])
+            else:
+                raise StackError("esa acción no existe")
+    except StackError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    try:
+        stack_ops.save(stack, _simulated())
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail="no se pudo guardar la cuenta de hojas") from exc
+    _follow_stack()
+    return {"stack": None if stack is None else stack.summary()}
+
+
 @app.get("/api/admin/status")
 async def admin_status(x_admin_token: str | None = Header(default=None)) -> dict:
     _require_admin(x_admin_token)
@@ -683,6 +889,8 @@ async def admin_status(x_admin_token: str | None = Header(default=None)) -> dict
         "frame": booth_from_client(robot),
         "calibration": _calibration_of(getattr(robot, "frame", None), getattr(robot, "margin_mm", None)),
         "sheets": sheet_ops.catalog(),
+        **_stack_status(),
+        "ai_problem": ai_health["problem"],
         "j4_fixed": getattr(robot, "j4_fixed", None),
         "j4_model": getattr(robot, "r_model", None),
     }
@@ -759,6 +967,15 @@ async def admin_status(x_admin_token: str | None = Header(default=None)) -> dict
     return snapshot
 
 
+def _saved_frame() -> Frame | None:
+    """Las esquinas en disco, para comparar cuando el panel sale del simulador."""
+    try:
+        saved = load_booth() or {}
+        return Frame.from_dict(saved["corners"]) if saved.get("corners") else None
+    except (BoothError, FrameError):
+        return None
+
+
 @app.post("/api/admin/settings")
 def admin_settings(
     body: dict = Body(...),
@@ -767,12 +984,28 @@ def admin_settings(
     """Guarda la hoja, las alturas y la IP. El `.env` deja de mandar en el próximo arranque."""
     global robot
     _require_admin(x_admin_token)
+    remote.claim(x_admin_token)
     if busy.active():
         raise HTTPException(status_code=409, detail="el robot está dibujando")
     try:
         booth = parse_booth(body)
     except BoothError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if simulated_only():
+        # Desde aquí tampoco se abre un socket al brazo, aunque elijan MG400.
+        booth.backend = "mock"
+    stack = None
+    if booth.backend == "mg400":
+        # Las esquinas nuevas se tomaron sobre la pila de ahora, no la de antes.
+        try:
+            stack = stack_ops.load(booth.dry_run)
+            if stack is not None:
+                before = getattr(robot, "frame", None)
+                if robot.name != "mg400":
+                    before = _saved_frame()
+                stack = stack_ops.retaught(stack, before, booth.frame)
+        except StackError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
     if booth.backend == "mock":
         robot = MockRobotClient()
     elif getattr(robot, "name", "") == "mg400":
@@ -781,6 +1014,8 @@ def admin_settings(
         robot = client_from_booth(booth.as_dict())
     try:
         write_booth(booth)
+        if stack is not None:
+            stack_ops.save(stack, booth.dry_run)
     except OSError as exc:
         raise HTTPException(status_code=500, detail="no se pudo guardar la cabina") from exc
     return booth.as_dict()
@@ -792,6 +1027,7 @@ async def admin_command(
     x_admin_token: str | None = Header(default=None),
 ) -> dict:
     _require_admin(x_admin_token)
+    remote.claim(x_admin_token, body.action, moving=bool(body.axis))
     if robot.name != "mg400":
         raise HTTPException(status_code=409, detail="el backend está en simulador")
     if body.action == "j4home":
@@ -812,6 +1048,21 @@ async def admin_command(
         angle = float(getattr(robot, "j4_fixed", -50.0))
         value = f"J4 en {angle:.1f}" if corrected else f"J4 ya estaba en {angle:.1f}"
         return {"command": "j4home", "code": 0, "value": value}
+    if body.action in {"hold", "holdstop"}:
+        if body.gesture is None or (body.action == "hold" and body.axis not in HOLD_AXES):
+            raise HTTPException(status_code=409, detail="movimiento continuo mal pedido")
+        if body.action == "hold" and busy.active():
+            raise HTTPException(status_code=409, detail="el robot está dibujando")
+        try:
+            if body.action == "holdstop":
+                await robot.hold_stop(body.gesture)  # type: ignore[attr-defined]
+                return {"command": "", "code": 0, "value": ""}
+            command = await robot.hold_step(  # type: ignore[attr-defined]
+                body.axis, float(body.speed or 10), body.gesture
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return {"command": command or "", "code": 0, "value": ""}
     if body.action == "pad":
         if busy.active():
             raise HTTPException(status_code=409, detail="el robot está dibujando")
@@ -986,6 +1237,7 @@ async def admin_goto(
 ) -> dict:
     """Lleva el brazo a una esquina o al centro. Viaja con el lápiz arriba y baja al plano."""
     _require_admin(x_admin_token)
+    remote.claim(x_admin_token)
     if robot.name != "mg400":
         raise HTTPException(status_code=409, detail="el backend está en simulador")
     if busy.active():
@@ -1009,6 +1261,7 @@ async def admin_goto(
             if errors:
                 raise HTTPException(status_code=409, detail=errors[0])
             x, y, z, _r = frame.named(str(body.get("corner") or ""))
+            z -= _follow_stack(frame)
         # R lo calcula el cliente para que J4 se quede en -50; la R enseñada no se usa.
         r = robot.r_for(x, y)  # type: ignore[attr-defined]
     except (FrameError, KeyError, TypeError, ValueError) as exc:
@@ -1032,6 +1285,7 @@ async def admin_area(
     el tamaño real sobre la mesa.
     """
     _require_admin(x_admin_token)
+    remote.claim(x_admin_token)
     if robot.name != "mg400":
         raise HTTPException(status_code=409, detail="el backend está en simulador")
     if busy.active():
@@ -1041,7 +1295,7 @@ async def admin_area(
     if frame is None:
         raise HTTPException(status_code=409, detail="primero enseña y guarda las tres esquinas")
     sheet_name = str(body.get("sheet") or "").strip().lower()
-    if sheet_name:
+    if sheet_name and sheet_name != sheet_ops.LIBRE:
         if not sheet_ops.known(sheet_name):
             raise HTTPException(status_code=409, detail="esa hoja no existe")
         width, height = sheet_ops.place_mm(sheet_name)
@@ -1059,6 +1313,7 @@ async def admin_area(
         lift = float(body.get("lift_mm", saved_lift))
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=409, detail="la altura del lápiz no es un número") from exc
+    _follow_stack(frame)
     robot.set_frame(frame, lift, saved_margin)  # type: ignore[attr-defined]
     try:
         await robot.mark_area(width, height)  # type: ignore[attr-defined]
@@ -1081,6 +1336,7 @@ async def admin_test_draw(
 ) -> dict:
     """Escribe SYSCOM en el centro de la hoja enseñada, para probar la calibración."""
     _require_admin(x_admin_token)
+    remote.claim(x_admin_token)
     if robot.name != "mg400":
         raise HTTPException(status_code=409, detail="el backend está en simulador")
     if busy.active():
@@ -1093,16 +1349,31 @@ async def admin_test_draw(
         margin = float(body.get("margin_mm", getattr(robot, "margin_mm", frame_ops.DEFAULT_MARGIN_MM)))
         lift = float(body.get("lift_mm", getattr(robot, "lift_mm", frame_ops.DEFAULT_LIFT_MM)))
         trajectory = syscom_trajectory(frame.width, frame.height, margin)
+        # La prueba sale con lo que está en pantalla, aunque no se haya guardado.
+        saved_pace = {name: getattr(robot, name, None) for name in ("speed_factor", "speed_travel", "cp_draw")}
+        pace = dict(saved_pace)
+        if body.get("speed_factor") is not None:
+            speed = int(body["speed_factor"])
+            if not 1 <= speed <= 100:
+                raise ValueError("la velocidad del trazo va de 1 a 100")
+            pace.update(speed_factor=speed, speed_travel=min(100, speed * 2))
+        if body.get("cp_draw") is not None:
+            pace["cp_draw"] = int(body["cp_draw"])
+            if not 0 <= pace["cp_draw"] <= 100:
+                raise ValueError("el suavizado va de 0 a 100")
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     saved_frame = getattr(robot, "frame", None)
     saved_lift = float(getattr(robot, "lift_mm", frame_ops.DEFAULT_LIFT_MM))
     saved_margin = float(getattr(robot, "margin_mm", frame_ops.DEFAULT_MARGIN_MM))
+    _follow_stack(frame, drawing=True)
     job = Job(id=f"job_{uuid.uuid4().hex[:10]}", sketch_id="prueba-syscom", status="drawing")
     jobs.put(job.id, job)
 
     async def run() -> None:
         robot.set_frame(frame, lift, margin)  # type: ignore[attr-defined]
+        for name, value in pace.items():
+            setattr(robot, name, value)
         try:
             busy.enter()
 
@@ -1128,6 +1399,9 @@ async def admin_test_draw(
         finally:
             job.finished_at = time.time()
             robot.set_frame(saved_frame, saved_lift, saved_margin)  # type: ignore[attr-defined]
+            for name, value in saved_pace.items():
+                setattr(robot, name, value)
+            _count_sheet(job)
             busy.leave()
 
     asyncio.create_task(run())
@@ -1139,6 +1413,26 @@ def admin_archive(x_admin_token: str | None = Header(default=None)) -> dict:
     """Visitas guardadas en disco, de la más reciente a la más vieja."""
     _require_admin(x_admin_token)
     return {"visits": archive_ops.list_visits()}
+
+
+@app.get("/api/admin/drawings")
+def admin_drawings(x_admin_token: str | None = Header(default=None)) -> dict:
+    """Retratos de la IA que se pueden volver a dibujar sin consultarla."""
+    _require_admin(x_admin_token)
+    return {"drawings": archive_ops.list_drawings()}
+
+
+@app.post("/api/admin/archive/{folder}/sketch")
+async def admin_saved_sketch(folder: str, x_admin_token: str | None = Header(default=None)) -> dict:
+    """Prepara un retrato guardado al tamaño de la hoja de ahora. No mueve el brazo."""
+    _require_admin(x_admin_token)
+    params = SketchParams()
+    params.target_width_mm = _portrait_width_mm()
+    try:
+        results = await run_in_threadpool(build_saved_sketches, folder, params)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return _sketch_reply(results, DEFAULT_STYLE)
 
 
 @app.get("/api/admin/archive/{folder}/{filename}")
@@ -1292,3 +1586,6 @@ def job_status(job_id: str) -> dict:
         "eta_seconds": round(job.eta_seconds, 1),
         "error": job.error,
     }
+
+
+serve_frontend(app)

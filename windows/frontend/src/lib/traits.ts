@@ -13,7 +13,7 @@ const SLOTS: Record<string, TraitSlot[]> = {
   chef: ['head', 'body'],
   medico: ['body'],
   astronauta: ['head', 'body'],
-  musico: ['ears', 'body'],
+  musico: ['head', 'ears', 'body'],
   piloto: ['head', 'body'],
   bombero: ['head', 'body'],
   cientifico: ['body'],
@@ -25,7 +25,7 @@ const SLOTS: Record<string, TraitSlot[]> = {
   mono: ['neck'],
   flor: ['hair'],
   aretes: ['ears'],
-  diadema: ['hair'],
+  diadema: ['hair', 'head'],
 }
 
 export function traitSlots(id: string): TraitSlot[] {

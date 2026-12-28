@@ -1,0 +1,17 @@
+{
+  "name": "control-mg400",
+  "private": true,
+  "version": "1.0.0",
+  "description": "App para controlar el MG400 desde el celular (Android y iPhone)",
+  "scripts": {
+    "sync": "cap sync",
+    "apk": "npm --prefix ../windows/frontend run build:movil && cap sync android && cd android && gradlew.bat assembleDebug"
+  },
+  "dependencies": {
+    "@capacitor/android": "8.5.3",
+    "@capacitor/core": "8.5.3"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.5.3"
+  }
+}

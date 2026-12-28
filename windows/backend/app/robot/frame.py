@@ -1,11 +1,13 @@
 """Marco de la hoja a partir de las esquinas enseñadas con el brazo.
 
-Se enseñan la esquina superior izquierda, la superior derecha y la inferior
-izquierda, mirando la hoja como se va a ver el dibujo. Con eso se ajusta el
-rectángulo más cercano en el plano del papel: un error de uno o dos grados
-ya no se estira entero en la esquina que no se midió.
+Se enseñan tres esquinas, mirando la hoja como se va a ver el dibujo: superior
+izquierda, superior derecha e inferior izquierda. De ahí salen la medida, el
+giro y la inclinación, sin suponer nada; se ajusta el rectángulo más cercano y
+la cuarta se calcula. Su altura se puede medir aparte.
 
-Si la inferior derecha se escribe a mano, el marco pasa por las cuatro puntas.
+Una calibración guardada con dos esquinas opuestas o con cuatro se sigue
+leyendo. Con dos, el giro sale del tamaño del papel; en Libre se suponía la hoja
+derecha respecto al robot, y girada 10° fallaba por centímetros.
 
 Coordenadas de la hoja: `u` va de la esquina superior izquierda hacia la
 derecha y `v` hacia abajo, en mm. La Z de dibujo sale del plano de las
@@ -15,7 +17,7 @@ esquinas (la mesa no siempre está pareja) y la R se interpola igual.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from app.robot import sheet as sheet_ops
 
@@ -34,6 +36,14 @@ DEFAULT_LIFT_MM = 8.0
 DEFAULT_MARGIN_MM = 8.0
 # Alto del retrato entre su ancho: recorte 3:4 más el rótulo SYSCOM ROBOTICS.
 PORTRAIT_ASPECT = 1.45
+# Diferencia entre la diagonal tocada y la del papel. Carta y A4 se llevan 11 mm:
+# con más que esto, el tamaño elegido es otro o una esquina quedó mal.
+DIAGONAL_WARN_MM = 3.0
+DIAGONAL_MAX_MM = 8.0
+# Una hoja más girada que esto suele ser un tamaño mal elegido.
+TILT_WARN_DEG = 5.0
+# Entre dos esquinas de una mesa pareja no debería haber más que esto.
+LEVEL_WARN_MM = 1.5
 
 CORNERS = ("tl", "tr", "bl")
 QUAD = ("tl", "tr", "br", "bl")
@@ -75,15 +85,88 @@ class Frame:
     straighten_deg: float = 0.0
     residuals_mm: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
     raw_angle_deg: float = 90.0
+    # Tamaño del papel si se enseñaron solo dos esquinas.
+    sheet: str | None = None
+    # Lo que la diagonal tocada se aparta de la del papel.
+    diagonal_off_mm: float = 0.0
+    # De las otras dos esquinas, a cuáles también se les midió la altura.
+    leveled: tuple[str, ...] = ()
+    # Papel elegido al enseñar tres esquinas. No cambia la medida: la revisa.
+    paper: str | None = None
 
     @classmethod
-    def from_corners(cls, tl: Corner, tr: Corner, bl: Corner, br: Corner | None = None) -> Frame:
+    def from_diagonal(
+        cls, tl: Corner, br: Corner, sheet: str, tr_z: float | None = None, bl_z: float | None = None
+    ) -> Frame:
+        """La hoja horizontal de tamaño `sheet` que va de `tl` a `br`.
+
+        En `libre` no hay medida con qué saber el giro: los bordes se suponen
+        alineados con los ejes del robot, X hacia arriba y Y hacia la izquierda.
+
+        `tr_z` y `bl_z` son las alturas medidas de las otras dos. La que falta se
+        calcula: reparte la diferencia entre las que sí se tocaron.
+        """
+        if not sheet_ops.known(sheet):
+            raise FrameError("elige el tamaño de la hoja")
+        if sheet == sheet_ops.LIBRE:
+            width, height = tl.y - br.y, tl.x - br.x
+            if width < MIN_SIDE_MM or height < MIN_SIDE_MM:
+                raise FrameError(
+                    "en Libre la primera esquina es la superior izquierda y la segunda la inferior "
+                    f"derecha, a {MIN_SIDE_MM:.0f} mm o más por lado"
+                )
+        else:
+            width, height = sheet_ops.place_mm(sheet)
+        dx, dy, dz = _sub(br.xyz(), tl.xyz())
+        measured = math.hypot(dx, dy)
+        diagonal = math.hypot(width, height)
+        if measured < MIN_SIDE_MM:
+            raise FrameError("las dos esquinas quedaron repetidas o muy cerca")
+        off = measured - diagonal
+        if abs(off) > DIAGONAL_MAX_MM:
+            raise FrameError(
+                f"entre las dos esquinas hay {measured:.0f} mm y en {sheet_ops.label(sheet)} "
+                f"son {diagonal:.0f}: revisa el tamaño de la hoja o vuelve a tomarlas"
+            )
+        # Vista desde arriba, lo ancho queda girado este ángulo desde la diagonal.
+        turn = math.atan2(height, width)
+        along = width / diagonal * measured
+        ux = (dx * math.cos(turn) - dy * math.sin(turn)) / measured * along
+        uy = (dx * math.sin(turn) + dy * math.cos(turn)) / measured * along
+        part = (width / diagonal) ** 2
+        turn_r = br.r - tl.r
+        tr = Corner(tl.x + ux, tl.y + uy, tl.z + part * dz, tl.r + part * turn_r)
+        bl = Corner(br.x - ux, br.y - uy, br.z - part * dz, br.r - part * turn_r)
+        leveled: tuple[str, ...] = ()
+        if tr_z is not None:
+            tr, leveled = replace(tr, z=tr_z), (*leveled, "tr")
+        if bl_z is not None:
+            bl, leveled = replace(bl, z=bl_z), (*leveled, "bl")
+        return cls(tl, tr, bl, br, sheet=sheet, diagonal_off_mm=off, leveled=leveled)
+
+    @classmethod
+    def from_corners(
+        cls,
+        tl: Corner,
+        tr: Corner,
+        bl: Corner,
+        br: Corner | None = None,
+        *,
+        paper: str | None = None,
+        br_z: float | None = None,
+    ) -> Frame:
+        if paper is not None and not sheet_ops.known(paper):
+            raise FrameError("elige el tamaño de la hoja")
         angle = _corner_angle(tl, tr, bl)
         _require_sides(tl, tr, bl, angle)
         if br is None:
             quad, straighten, residuals = _fit_rectangle(tl, tr, bl)
+            if br_z is not None:
+                quad = (*quad[:3], replace(quad[3], z=br_z))
             return cls(
                 *quad,
+                leveled=() if br_z is None else ("br",),
+                paper=paper,
                 manual=False,
                 straighten_deg=straighten,
                 residuals_mm=residuals,
@@ -106,17 +189,33 @@ class Frame:
 
     @classmethod
     def from_dict(cls, raw: dict) -> Frame:
+        if isinstance(raw, dict) and raw.get("tr") is None and raw.get("bl") is None:
+            return cls.from_diagonal(
+                _corner_from(raw, "tl", required=True),
+                _corner_from(raw, "br", required=True),
+                str(raw.get("sheet") or "").strip().lower(),
+                _height_from(raw, "tr_z"),
+                _height_from(raw, "bl_z"),
+            )
         corners = []
         for key in CORNERS:
             corners.append(_corner_from(raw, key, required=True))
         br_raw = raw.get("br") if isinstance(raw, dict) else None
         br = _corner_from(raw, "br", required=False) if isinstance(br_raw, dict) else None
-        return cls.from_corners(*corners, br)
+        paper = str(raw.get("sheet") or "").strip().lower() or None
+        return cls.from_corners(*corners, br, paper=paper, br_z=_height_from(raw, "br_z"))
 
     def as_dict(self) -> dict:
+        if self.sheet is not None:
+            data = {"tl": self.tl.as_dict(), "br": self.br.as_dict(), "sheet": self.sheet}
+            return {**data, **{f"{name}_z": getattr(self, name).z for name in self.leveled}}
         data = {key: getattr(self, key).as_dict() for key in CORNERS}
         if self.manual:
             data["br"] = self.br.as_dict()
+        elif "br" in self.leveled:
+            data["br_z"] = self.br.z
+        if self.paper is not None:
+            data["sheet"] = self.paper
         return data
 
     @property
@@ -130,6 +229,12 @@ class Frame:
     @property
     def corner_angle_deg(self) -> float:
         return _corner_angle(self.tl, self.tr, self.bl)
+
+    @property
+    def tilt_deg(self) -> float:
+        """Cuánto está girada la hoja respecto a los ejes del robot, de -45 a 45."""
+        angle = math.degrees(math.atan2(self.tr.y - self.tl.y, self.tr.x - self.tl.x))
+        return (angle + 45.0) % 90.0 - 45.0
 
     @property
     def shift_mm(self) -> float:
@@ -186,6 +291,18 @@ def _corner_from(raw: dict, key: str, *, required: bool) -> Corner:
     return corner
 
 
+def _height_from(raw: dict, key: str) -> float | None:
+    if raw.get(key) is None:
+        return None
+    try:
+        height = float(raw[key])
+    except (TypeError, ValueError) as exc:
+        raise FrameError("una altura de la hoja no es un número") from exc
+    if not abs(height) <= 2000:
+        raise FrameError("una altura de la hoja se sale del rango")
+    return height
+
+
 def _require_point(corner: Corner) -> None:
     if any(abs(value) > 2000 for value in (corner.x, corner.y, corner.z, corner.r)):
         raise FrameError("una esquina se sale del rango")
@@ -201,7 +318,7 @@ def _require_sides(tl: Corner, tr: Corner, bl: Corner, angle: float) -> None:
         )
     if abs(angle - 90.0) > SQUARE_TOLERANCE_DEG:
         raise FrameError(
-            f"las esquinas forman un ángulo de {angle:.0f}°: "
+            f"las esquinas forman un ángulo de {angle:.0f}° y deben ser 90°: "
             "vuelve a enseñar la que quedó chueca"
         )
 
@@ -393,13 +510,62 @@ def reach_report(frame: Frame) -> tuple[list[str], list[str]]:
         angle = math.degrees(math.atan2(y, x))
         if abs(angle) > J1_LIMIT_DEG:
             errors.append(f"la esquina {label} queda detrás del robot ({angle:.0f}°)")
+    # Vista desde arriba, de lo ancho a lo alto se gira como el reloj.
+    right, down = _sub(frame.tr.xyz(), frame.tl.xyz()), _sub(frame.bl.xyz(), frame.tl.xyz())
+    if right[0] * down[1] - right[1] * down[0] > 0:
+        errors.append(
+            "las esquinas quedaron al revés y el dibujo saldría en espejo: "
+            "cambia la superior derecha por la inferior izquierda"
+        )
     nearest = min(_radius(x, y) for x, y in _edge_points(frame))
     if nearest < REACH_MIN_MM:
         warnings.append(
             f"el borde de la hoja pasa a {nearest:.0f} mm del eje: junto a la columna "
             "el brazo puede no llegar. Prueba esa zona con Ir aquí"
         )
-    if frame.manual and frame.straighten_deg > 1.0:
+    if frame.sheet is not None:
+        slope = abs(frame.tl.z - frame.br.z)
+        twist = abs(frame.tl.z + frame.br.z - frame.tr.z - frame.bl.z)
+        if len(frame.leveled) == 2 and twist > LEVEL_WARN_MM:
+            warnings.append(
+                f"las cuatro alturas no forman una hoja plana: se tuercen {twist:.1f} mm. "
+                "Vuelve a medir la que se vea distinta"
+            )
+        elif len(frame.leveled) < 2 and slope > LEVEL_WARN_MM:
+            warnings.append(
+                f"entre las dos esquinas hay {slope:.1f} mm de altura. "
+                "Mide las cuatro en el paso Altura para que la pluma no arrastre"
+            )
+        if abs(frame.diagonal_off_mm) > DIAGONAL_WARN_MM:
+            warnings.append(
+                f"las esquinas quedaron {abs(frame.diagonal_off_mm):.1f} mm más "
+                f"{'lejos' if frame.diagonal_off_mm > 0 else 'cerca'} de lo que mide "
+                f"{sheet_ops.label(frame.sheet)}. Si el borde no coincide, vuelve a tomarlas"
+            )
+        if abs(frame.tilt_deg) > TILT_WARN_DEG:
+            warnings.append(
+                f"la hoja sale girada {abs(frame.tilt_deg):.0f}°. Si en la mesa está derecha, "
+                "revisa el tamaño o que esté acostada"
+            )
+    elif frame.paper is not None and not frame.manual:
+        twist = abs(frame.tl.z + frame.br.z - frame.tr.z - frame.bl.z)
+        if frame.leveled and twist > LEVEL_WARN_MM:
+            warnings.append(
+                f"las cuatro alturas no forman una hoja plana: se tuercen {twist:.1f} mm. "
+                "Vuelve a medir la que se vea distinta"
+            )
+        off = _paper_off(frame)
+        if off > ADJUST_WARN_MM:
+            warnings.append(
+                f"la medida se aparta {off:.0f} mm de {sheet_ops.label(frame.paper)}. "
+                "Revisa el tamaño elegido, las esquinas y que el lápiz esté centrado"
+            )
+        if frame.shift_mm > ADJUST_WARN_MM:
+            warnings.append(
+                f"las esquinas forman {frame.raw_angle_deg:.1f}° en vez de 90° y hubo que mover una "
+                f"{frame.shift_mm:.1f} mm. Vuelve a tomarlas; si sigue igual, el lápiz está descentrado"
+            )
+    elif frame.manual and frame.straighten_deg > 1.0:
         warnings.append(
             f"la esquina a mano deja la hoja a {frame.corner_angle_deg:.1f}° en vez de 90°. "
             "El perímetro pasa por las cuatro puntas que escribiste"
@@ -410,6 +576,16 @@ def reach_report(frame: Frame) -> tuple[list[str], list[str]]:
             "Si el papel no coincide, vuelve a tomarla o escribe la inferior derecha"
         )
     return errors, warnings
+
+
+def _paper_off(frame: Frame) -> float:
+    """Cuánto se aparta lo medido del papel elegido, en cualquier orientación."""
+    if frame.paper is None or frame.paper == sheet_ops.LIBRE:
+        return 0.0
+    short_side, long_side = sheet_ops.size_mm(frame.paper)
+    return max(
+        abs(max(frame.width, frame.height) - long_side), abs(min(frame.width, frame.height) - short_side)
+    )
 
 
 def nearest_paper(frame: Frame) -> dict | None:
@@ -431,6 +607,21 @@ def summary(frame: Frame, margin_mm: float = DEFAULT_MARGIN_MM) -> dict:
     """Lo que el panel muestra: medida, orientación, dónde cae el retrato y avisos."""
     errors, warnings = reach_report(frame)
     paper = nearest_paper(frame)
+    if frame.sheet is not None:
+        # El tamaño se eligió: A5 y media carta casi miden lo mismo en diagonal.
+        paper = {
+            "id": frame.sheet,
+            "label": sheet_ops.label(frame.sheet),
+            "diff_mm": round(abs(frame.diagonal_off_mm), 1),
+            "matches": True,
+        }
+    elif frame.paper is not None:
+        paper = {
+            "id": frame.paper,
+            "label": sheet_ops.label(frame.paper),
+            "diff_mm": round(_paper_off(frame), 1),
+            "matches": True,
+        }
     if paper and not paper["matches"]:
         warnings.append(
             f"la medida no coincide con ninguna hoja estándar (la más cercana es "
@@ -456,6 +647,8 @@ def summary(frame: Frame, margin_mm: float = DEFAULT_MARGIN_MM) -> dict:
         "height_mm": round(frame.height, 1),
         "orientation": frame.orientation,
         "angle_deg": round(frame.corner_angle_deg, 1),
+        "raw_angle_deg": round(frame.raw_angle_deg, 1),
+        "tilt_deg": round(frame.tilt_deg, 1),
         "straighten_deg": round(frame.straighten_deg, 2),
         "shift_mm": round(frame.shift_mm, 2),
         "manual_br": frame.manual,
