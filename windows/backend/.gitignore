@@ -3,6 +3,9 @@ models/
 .venv/
 venv
 .env
+# Llave privada y registro de PhotoBootServer. No se versionan.
+data/device-key.pem
+data/device.json
 __pycache__/
 *.pyc
 # Capturas crudas que deja SAVE_RAW=1 para comparar ajustes del boceto

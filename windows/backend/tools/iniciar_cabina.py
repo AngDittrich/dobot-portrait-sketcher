@@ -105,14 +105,14 @@ def main() -> None:
         os.environ.setdefault("ROBOT_TIME_SCALE", "0.2")
     os.chdir(BACKEND)
     sys.path.insert(0, str(BACKEND))
-    from app.pipeline import providers
+    from app import photoboot
     from app.web import DIST
 
     if not (DIST / "index.html").is_file():
         raise SystemExit("Falta la pantalla compilada (windows/frontend/dist).")
-    if not providers.load_settings().api_key:
-        print("Sin clave de OpenRouter: el retrato sale con el método de respaldo.")
-        print(f"Para usar la IA, pon la clave en {BACKEND / '.env'}")
+    if not photoboot.enrolled():
+        print("Cabina sin registrar en el servidor: el retrato sale con el método de respaldo.")
+        print("Para usar la IA, regístrala en el panel, sección IA, con la contraseña de los tótems.")
 
     url, note = URL, "Robot simulado: no se mueve ningún brazo."
     if real:

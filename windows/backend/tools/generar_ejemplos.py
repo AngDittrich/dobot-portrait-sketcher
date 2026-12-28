@@ -17,6 +17,7 @@ import numpy as np
 BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND))
 
+from app import photoboot
 from app.pipeline import providers
 
 SAMPLE = BACKEND.parent / "frontend" / "public" / "styles" / "retrato.jpg"
@@ -31,9 +32,9 @@ ASSUMED_USD = 0.05
 
 def _explain(error: str) -> str:
     if "HTTP 401" in error:
-        return "OpenRouter no reconoce la clave. Revisa la línea OPENROUTER_API_KEY del .env."
+        return "El servidor no reconoce esta cabina. Regístrala otra vez en el panel, sección IA."
     if "HTTP 402" in error or "HTTP 403" in error:
-        return "La clave no tiene saldo, llegó a su límite o no tiene permiso para este modelo."
+        return "El servidor no tiene saldo, llegó a su límite o no tiene permiso para este modelo."
     if "HTTP 429" in error:
         return "Demasiadas consultas seguidas. Espera un minuto y vuelve a abrir este archivo."
     return "La IA no respondió bien. Puedes volver a intentarlo: lo ya hecho se conserva."
@@ -56,8 +57,8 @@ def _write_page(done: list[str]) -> Path:
 
 def main() -> None:
     settings = dataclasses.replace(providers.load_settings(), timeout_s=TIMEOUT_S)
-    if not settings.api_key:
-        raise SystemExit(f"Falta la clave de OpenRouter en {BACKEND / '.env'}")
+    if not photoboot.enrolled():
+        raise SystemExit("Falta registrar la cabina en el servidor: panel, sección IA.")
     sample = cv2.imdecode(
         np.fromfile(str(SAMPLE), dtype=np.uint8), cv2.IMREAD_COLOR
     )

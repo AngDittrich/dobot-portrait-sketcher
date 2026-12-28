@@ -7,7 +7,7 @@ el trazador y el robot no sepan de dónde vino.
 
 Proveedores:
 
-- ``openrouter``: modelo remoto de edición de imagen (funciona hoy).
+- ``openrouter``: boceto de líneas pedido a PhotoBootServer (la key no está en la PC).
 - ``local``: modelo en la PC de la cabina. Todavía no hay uno instalado: los
   que respetan la cara piden 16 GB de VRAM y esta laptop tiene 4.
 
@@ -18,14 +18,10 @@ congelado, que no necesita red.
 
 from __future__ import annotations
 
-import base64
 import hashlib
-import json
 import os
 import random
 import time
-import urllib.error
-import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -36,10 +32,10 @@ from app.pipeline import framing
 
 ROOT = Path(__file__).resolve().parents[2]
 FACE_MODEL_NAME = "face_detection_yunet_2023mar.onnx"
-API_URL = "https://openrouter.ai/api/v1/images"
-# Catálogo: dice qué parámetros acepta cada modelo. Se consulta una vez.
-API_MODELS_URL = "https://openrouter.ai/api/v1/images/models"
 DEFAULT_TIMEOUT_S = 25.0
+# El servidor espera a OpenRouter hasta 90 s. Un corte más corto deja la
+# generación cobrada y la cabina cae al respaldo sin el dibujo.
+SERVER_TIMEOUT_S = 100.0
 # Todo lo que no sea papel cuenta como tinta. El modelo no siempre dibuja con el
 # mismo grosor: con umbral por cuantil, las caras que dibujaba con línea fina se
 # partían en guiones. Fijo aguanta ambas.
@@ -53,8 +49,6 @@ INK_THRESHOLD = 180
 GAP_CLOSE_PX = 3
 OUTPUT_WIDTH = 768
 OUTPUT_HEIGHT = 1024
-# Marco de los dos dibujos juntos, del mejor al peor: 3:2 son dos de 3:4.
-PAIR_RATIOS = ("3:2", "4:3", "16:9")
 # Cada mitad de una imagen 1K se amplía a este alto antes de trazarla: es el que
 # tenía un dibujo solo, y a él están medidos los largos y huecos del trazador.
 PANEL_HEIGHT = 1200
@@ -246,7 +240,6 @@ class Settings:
     provider: str
     model: str
     fallback_model: str
-    api_key: str
     timeout_s: float
 
 
@@ -274,7 +267,6 @@ def load_settings(env_file: Path | None = None) -> Settings:
         provider=get("SKETCH_PROVIDER", "auto").strip().lower(),
         model=get("OPENROUTER_SKETCH_MODEL", "google/gemini-nano-banana-2.1"),
         fallback_model=get("OPENROUTER_SKETCH_FALLBACK", "openai/gpt-image-2"),
-        api_key=get("OPENROUTER_API_KEY", ""),
         timeout_s=float(get("SKETCH_TIMEOUT_S", str(DEFAULT_TIMEOUT_S))),
     )
 
@@ -346,88 +338,16 @@ def prepare_reference(
     return resized, face_box
 
 
-def _to_data_url(image: np.ndarray) -> str:
+def _jpeg_bytes(image: np.ndarray) -> bytes:
     ok, buffer = cv2.imencode(".jpg", image, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
     if not ok:
         raise SketchProviderError("no se pudo codificar la referencia a JPEG")
-    return "data:image/jpeg;base64," + base64.b64encode(buffer.tobytes()).decode("ascii")
+    return buffer.tobytes()
 
 
 # ---------------------------------------------------------------------------
-# Proveedor remoto
+# Proveedor remoto: PhotoBootServer firma el pedido y guarda la key
 # ---------------------------------------------------------------------------
-
-_CAPABILITIES: dict[str, dict] | None = None
-
-
-def _capabilities() -> dict[str, dict]:
-    """Parámetros que acepta cada modelo, según el catálogo de OpenRouter.
-
-    Se consulta una vez y se guarda. Sin esto hay que mandar el pedido completo
-    y el modelo que no admite un parámetro contesta 400, cobra el intento y se
-    pierde la visita. Medido en el catálogo: gpt-image-1-mini solo acepta 1:1,
-    3:2, 2:3 y auto; flux.2-klein, mai-image y recraft no aceptan `resolution`.
-
-    Si el catálogo no responde devuelve vacío, y entonces se manda el pedido de
-    siempre: es preferible arriesgar un 400 a no dibujar nada.
-    """
-    global _CAPABILITIES
-    if _CAPABILITIES is not None:
-        return _CAPABILITIES
-    try:
-        with urllib.request.urlopen(API_MODELS_URL, timeout=10) as response:
-            body = json.loads(response.read().decode("utf-8"))
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
-        _CAPABILITIES = {}
-        return _CAPABILITIES
-    entries = body.get("data") if isinstance(body, dict) else body
-    table: dict[str, dict] = {}
-    for entry in entries or []:
-        model_id = entry.get("id")
-        if model_id:
-            table[model_id] = entry.get("supported_parameters") or {}
-    _CAPABILITIES = table
-    return _CAPABILITIES
-
-
-def _accepts(supported: dict | None, name: str, value: object = None) -> bool:
-    """Si el modelo declara el parámetro, y el valor cuando es una lista cerrada."""
-    if supported is None:
-        return True  # catálogo desconocido: se manda como siempre
-    spec = supported.get(name)
-    if spec is None:
-        return False
-    values = spec.get("values")
-    return values is None or value is None or value in values
-
-
-def build_payload(
-    model: str,
-    supported: dict | None,
-    prompt: str,
-    reference_url: str,
-) -> dict:
-    """Pedido a la API con solo los parámetros que ese modelo acepta.
-
-    Así cambiar de modelo es cambiar una variable de entorno y no reescribir el
-    pedido: `supported` sale tal cual del catálogo de OpenRouter.
-    """
-    payload: dict = {
-        "model": model,
-        "prompt": prompt,
-        "input_references": [{"type": "image_url", "image_url": {"url": reference_url}}],
-    }
-    if _accepts(supported, "resolution", "1K"):
-        payload["resolution"] = "1K"
-    for ratio in PAIR_RATIOS:
-        if _accepts(supported, "aspect_ratio", ratio):
-            payload["aspect_ratio"] = ratio
-            break
-    if _accepts(supported, "output_format", "png"):
-        payload["output_format"] = "png"
-    if _accepts(supported, "n", 1):
-        payload["n"] = 1
-    return payload
 
 
 def _request_image(
@@ -436,43 +356,17 @@ def _request_image(
     reference: np.ndarray,
     prompt: str,
 ) -> tuple[bytes, dict]:
-    payload = build_payload(
-        model,
-        _capabilities().get(model),
-        prompt,
-        _to_data_url(reference),
-    )
-    request = urllib.request.Request(
-        API_URL,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Authorization": f"Bearer {settings.api_key}",
-            "Content-Type": "application/json",
-            "X-Title": "dobot-portrait-sketcher",
-        },
-        method="POST",
-    )
-    started = time.perf_counter()
-    try:
-        with urllib.request.urlopen(request, timeout=settings.timeout_s) as response:
-            body = json.loads(response.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")[:300]
-        raise SketchProviderError(f"{model}: HTTP {exc.code} {detail}") from exc
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise SketchProviderError(f"{model}: sin respuesta ({exc})") from exc
+    from app import photoboot
 
-    seconds = time.perf_counter() - started
-    images = body.get("data") or []
-    if not images or "b64_json" not in images[0]:
-        raise SketchProviderError(f"{model}: respuesta sin imagen")
-    usage = body.get("usage") or {}
-    return base64.b64decode(images[0]["b64_json"]), {
-        "provider": "openrouter",
-        "model": model,
-        "seconds": round(seconds, 2),
-        "cost_usd": usage.get("cost"),
-    }
+    started = time.perf_counter()
+    timeout_s = max(settings.timeout_s, SERVER_TIMEOUT_S)
+    try:
+        png, meta = photoboot.sketch(model, prompt, _jpeg_bytes(reference), timeout_s)
+    except photoboot.PhotoBootError as exc:
+        raise SketchProviderError(f"{model}: {exc}") from exc
+    meta["seconds"] = round(time.perf_counter() - started, 2)
+    meta["provider"] = "openrouter"
+    return png, meta
 
 
 # ---------------------------------------------------------------------------
@@ -579,10 +473,12 @@ def _drop_specks(mask: np.ndarray, min_area: int) -> np.ndarray:
 
 
 def available_providers(settings: Settings | None = None) -> dict[str, bool]:
+    from app import photoboot
+
     settings = settings or load_settings()
     return {
         "local": False,  # no hay modelo local instalado; pide la PC de 16 GB
-        "openrouter": bool(settings.api_key),
+        "openrouter": photoboot.enrolled(),
     }
 
 

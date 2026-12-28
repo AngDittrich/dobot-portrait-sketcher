@@ -9,11 +9,11 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app import main  # noqa: E402
+from app import main, photoboot  # noqa: E402
 from app.pipeline import providers  # noqa: E402
 
 ANCHO, ALTO = 1264, 848
-AJUSTES = providers.Settings("openrouter", "principal", "respaldo", "clave", 5.0)
+AJUSTES = providers.Settings("openrouter", "principal", "respaldo", 5.0)
 FOTO = np.full((400, 300, 3), 200, np.uint8)
 
 
@@ -80,6 +80,7 @@ def test_dos_estilos_con_una_sola_consulta(monkeypatch) -> None:
 
     monkeypatch.setattr(providers, "_request_image", pedir)
     monkeypatch.setattr(providers, "load_settings", lambda: AJUSTES)
+    monkeypatch.setattr(photoboot, "enrolled", lambda: True)
     monkeypatch.setitem(main.ai_health, "problem", "de antes")
     bocetos = main.build_photo_sketches(FOTO, main.SketchParams(), ["chef"])
     assert list(bocetos) == ["retrato", "anime"]
@@ -96,7 +97,8 @@ def test_sin_clave_queda_solo_el_de_respaldo(monkeypatch) -> None:
         razones.append((drawing, fallback_reason))
         return {}
 
-    monkeypatch.setattr(providers, "load_settings", lambda: providers.Settings("auto", "a", "b", "", 5.0))
+    monkeypatch.setattr(photoboot, "enrolled", lambda: False)
+    monkeypatch.setattr(providers, "load_settings", lambda: providers.Settings("auto", "a", "b", 5.0))
     monkeypatch.setattr(main, "build_sketch", respaldo)
     monkeypatch.setitem(main.ai_health, "problem", "")
     assert list(main.build_photo_sketches(FOTO, main.SketchParams())) == ["retrato"]

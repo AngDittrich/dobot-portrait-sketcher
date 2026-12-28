@@ -290,7 +290,7 @@ export function AdminPage({
           )}
           {active === 'calibracion' && <CalibrationSection status={status} actions={actions} />}
           {active === 'dibujar' && <DrawSection token={token} status={status} />}
-          {active === 'ia' && <AiSection activity={activity} />}
+          {active === 'ia' && <AiSection activity={activity} token={token} />}
           {active === 'configuracion' && (
             <ConfigSection status={status} actions={actions} speed={speed} onSpeed={setSpeed} />
           )}

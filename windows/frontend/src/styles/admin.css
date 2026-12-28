@@ -516,6 +516,21 @@
   margin-top: 0.9rem;
 }
 
+.admin-card-actions button {
+  padding: 0.45rem 0.8rem;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+
+.admin-card-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .admin-facts {
   margin: 0;
   display: grid;
@@ -1030,6 +1045,11 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.6rem;
+}
+
+.admin-server-fields {
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: 0.8rem;
 }
 
 .admin-fields label {

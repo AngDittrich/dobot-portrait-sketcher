@@ -80,7 +80,7 @@ python -m venv .venv                      # si no existe
 .venv\Scripts\pip install -r requirements.txt
 .venv\Scripts\python.exe download_models.py   # ~8 MB de ONNX
 
-copy .env.example .env                    # y pon tu OPENROUTER_API_KEY
+copy .env.example .env                    # la key de OpenRouter ya no va en la PC
 .venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir app
 ```
 
@@ -108,8 +108,8 @@ Por defecto la API va al mismo origen. Para apuntar al PC del robot:
 
 | Variable | Para qué |
 | --- | --- |
-| `OPENROUTER_API_KEY` | Key del proveedor. |
-| `SKETCH_PROVIDER` | `openrouter`, `local` o `auto` (prueba local y cae a remoto). |
+| `SKETCH_PROVIDER` | `openrouter`, `local` o `auto` (prueba local y cae al servidor). |
+| Registro | En el panel admin, sección IA: URL de PhotoBootServer y la contraseña de los tótems. |
 | `OPENROUTER_SKETCH_MODEL` | Modelo principal (por defecto nano-banana 2.1). |
 | `OPENROUTER_SKETCH_FALLBACK` | Modelo de respaldo (por defecto gpt-image-2). |
 | `SKETCH_TIMEOUT_S` | Si el proveedor tarda más, se cae al respaldo. |

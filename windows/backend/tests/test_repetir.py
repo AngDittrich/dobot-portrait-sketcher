@@ -5,11 +5,11 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from app import archive, main
+from app import archive, main, photoboot
 from app.imaging import encode_data_url
 from app.pipeline import providers
 
-AJUSTES = providers.Settings("openrouter", "principal", "respaldo", "clave", 5.0)
+AJUSTES = providers.Settings("openrouter", "principal", "respaldo", 5.0)
 FOTO = cv2.resize(np.random.default_rng(3).integers(0, 255, (8, 6, 3), np.uint8), (300, 400))
 
 
@@ -31,6 +31,7 @@ def cabina(tmp_path, monkeypatch):
     monkeypatch.setattr(archive, "ARCHIVE_DIR", tmp_path)
     monkeypatch.setattr(providers, "_request_image", pedir)
     monkeypatch.setattr(providers, "load_settings", lambda: AJUSTES)
+    monkeypatch.setattr(photoboot, "enrolled", lambda: True)
     monkeypatch.setattr(main, "_require_admin", lambda _token: None)
     return TestClient(main.app), pedidos, tmp_path
 
