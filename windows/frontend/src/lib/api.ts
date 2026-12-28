@@ -332,6 +332,32 @@ export interface AdminActivity {
   }
 }
 
+export interface AdminServer {
+  base_url: string
+  device_id: string
+  enrolled: boolean
+}
+
+export function adminServer(token: string): Promise<AdminServer> {
+  return request<AdminServer>('/api/admin/server', { headers: adminHeaders(token) })
+}
+
+export function saveAdminServerUrl(token: string, baseUrl: string): Promise<AdminServer> {
+  return request<AdminServer>('/api/admin/server', {
+    method: 'POST',
+    headers: adminHeaders(token),
+    body: JSON.stringify({ base_url: baseUrl }),
+  })
+}
+
+export function enrollAdminServer(token: string, password: string): Promise<AdminServer> {
+  return request<AdminServer>('/api/admin/server/enroll', {
+    method: 'POST',
+    headers: adminHeaders(token),
+    body: JSON.stringify({ password }),
+  })
+}
+
 /** Dibujos recientes, contadores y proveedor de IA (sección Actividad). */
 export function adminActivity(token: string): Promise<AdminActivity> {
   return request<AdminActivity>('/api/admin/activity', { headers: adminHeaders(token) })

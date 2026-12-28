@@ -1,8 +1,9 @@
 import type { AdminActivity } from '../../lib/api'
 import { ProviderCard } from './ProviderCard'
+import { ServerCard } from './ServerCard'
 
-/** Ruta, modelo y respaldo del boceto. Solo lectura: se elige por el entorno. */
-export function AiSection({ activity }: { activity: AdminActivity | null }) {
+/** Ruta, modelo y respaldo del boceto. El registro del servidor va detrás del PIN. */
+export function AiSection({ activity, token }: { activity: AdminActivity | null; token: string }) {
   if (!activity) {
     return (
       <div className="admin-section">
@@ -14,6 +15,7 @@ export function AiSection({ activity }: { activity: AdminActivity | null }) {
   return (
     <div className="admin-section admin-grid">
       <ProviderCard provider={activity.provider} />
+      <ServerCard token={token} />
     </div>
   )
 }
