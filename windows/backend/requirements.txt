@@ -1,4 +1,5 @@
 fastapi>=0.115
+cryptography>=42
 uvicorn[standard]>=0.32
 numpy>=1.26,<3
 onnxruntime>=1.20

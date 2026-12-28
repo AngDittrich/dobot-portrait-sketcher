@@ -31,6 +31,7 @@ from starlette.concurrency import run_in_threadpool  # noqa: E402
 
 from app.imaging import decode_data_url, encode_data_url, fit_max_side  # noqa: E402
 from app import archive as archive_ops  # noqa: E402
+from app import photoboot  # noqa: E402
 from app.pipeline import providers  # noqa: E402
 from app.pipeline import vectorize as vectorize_ops  # noqa: E402
 from app.pipeline.caption import append_caption  # noqa: E402
@@ -591,6 +592,14 @@ class PinRequest(BaseModel):
     pin: str
 
 
+class ServerUrlRequest(BaseModel):
+    base_url: str = Field(min_length=1, max_length=300)
+
+
+class ServerEnrollRequest(BaseModel):
+    password: str = Field(min_length=8, max_length=64)
+
+
 class AdminCommand(BaseModel):
     action: str
     axis: str | None = None
@@ -1146,6 +1155,48 @@ def admin_archive_image(
         raise HTTPException(status_code=404, detail="etapa no encontrada")
     media = "image/jpeg" if path.suffix == ".jpg" else "image/png"
     return Response(content=path.read_bytes(), media_type=media)
+
+
+@app.get("/api/admin/server")
+def admin_server(x_admin_token: str | None = Header(default=None)) -> dict:
+    """URL y registro de esta cabina. La contraseña no se devuelve: no se guarda."""
+    _require_admin(x_admin_token)
+    identity = photoboot.load_identity()
+    return {
+        "base_url": identity["baseUrl"],
+        "device_id": identity["deviceId"],
+        "enrolled": photoboot.enrolled(),
+    }
+
+
+@app.post("/api/admin/server")
+def admin_server_url(body: ServerUrlRequest, x_admin_token: str | None = Header(default=None)) -> dict:
+    _require_admin(x_admin_token)
+    try:
+        identity = photoboot.save_base_url(body.base_url)
+    except photoboot.PhotoBootError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"base_url": identity["baseUrl"], "device_id": identity["deviceId"], "enrolled": photoboot.enrolled()}
+
+
+@app.post("/api/admin/server/enroll")
+def admin_server_enroll(body: ServerEnrollRequest, x_admin_token: str | None = Header(default=None)) -> dict:
+    """Registra la cabina. La contraseña viaja al servidor y no queda en disco."""
+    _require_admin(x_admin_token)
+    try:
+        device_id = photoboot.enroll(body.password)
+    except photoboot.PhotoBootError as exc:
+        status = 401 if exc.code == "invalid_password" else 502
+        if exc.http_code in {400, 401, 503}:
+            status = exc.http_code
+        detail = {
+            "invalid_password": "La contraseña no es correcta.",
+            "enroll_not_configured": "El servidor todavía no tiene contraseña de registro.",
+            "validation_error": "La contraseña debe tener entre 8 y 64 caracteres.",
+        }.get(exc.code or "", str(exc))
+        raise HTTPException(status_code=status, detail=detail) from exc
+    identity = photoboot.load_identity()
+    return {"base_url": identity["baseUrl"], "device_id": device_id, "enrolled": True}
 
 
 @app.get("/api/admin/activity")

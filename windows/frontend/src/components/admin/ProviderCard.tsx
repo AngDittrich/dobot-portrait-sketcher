@@ -23,8 +23,8 @@ export function ProviderCard({ provider }: { provider: Provider }) {
           <dd>{provider.fallback_model}</dd>
         </div>
         <div>
-          <dt>OpenRouter</dt>
-          <dd className={openrouter ? 'is-good' : 'is-bad'}>{openrouter ? 'con key' : 'sin key'}</dd>
+          <dt>Servidor</dt>
+          <dd className={openrouter ? 'is-good' : 'is-bad'}>{openrouter ? 'registrada' : 'sin registrar'}</dd>
         </div>
         <div>
           <dt>Local</dt>

@@ -48,7 +48,7 @@ python -m pytest -q                       # 28 tests, ~1 s, sin modelos (ONNX se
 
 `--reload-dir app` no es opcional: sin él, WatchFiles vigila `.venv` y los reinicios por la telemetría de FastAPI tiran las peticiones en curso.
 
-La key del proveedor va en `windows/backend/.env` (`OPENROUTER_API_KEY`, plantilla en `.env.example`). `SKETCH_PROVIDER=auto|local|openrouter` elige ruta y `SKETCH_DEBUG_DIR=<carpeta>` guarda la referencia, el PNG del modelo y la máscara de cada foto para depurar.
+La key de OpenRouter vive solo en PhotoBootServer. La cabina se registra en el panel admin (sección IA, detrás del PIN) con la contraseña compartida de los tótems; la llave privada queda en `windows/backend/data/device-key.pem`. `SKETCH_PROVIDER=auto|local|openrouter` elige ruta y `SKETCH_DEBUG_DIR=<carpeta>` guarda la referencia, el PNG del modelo y la máscara de cada foto para depurar.
 
 Frontend (`windows/frontend/`): `pnpm install`, `pnpm dev`, `pnpm build` (`tsc -b && vite build`), `pnpm lint`. La API va al mismo origen por defecto; `VITE_API_BASE=http://IP:8000` apunta al PC del robot.
 
