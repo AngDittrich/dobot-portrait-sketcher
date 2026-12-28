@@ -43,6 +43,8 @@ apuntar con la variable de entorno `MODELS_DIR`.
 | `POST` | `/api/jobs` | Boceto aprobado → trabajo de dibujo |
 | `GET` | `/api/jobs/{id}` | Progreso del trabajo |
 
+El boceto remoto lo pide PhotoBootServer. La cabina no guarda la key de OpenRouter: el panel admin registra el equipo con la contraseña de los tótems.
+
 `POST /api/sketch`:
 
 ```json
